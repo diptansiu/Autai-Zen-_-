@@ -1,31 +1,40 @@
 /**
- * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER
- * FULL CODE FORMAT [cite: 2026-02-28]
+ * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER (v6)
+ * Enables instant offline open, reload, and full command execution.
  */
 
-const CACHE_NAME = "autai-zen-v5";
+const CACHE_NAME = "autai-zen-v6";
 const ASSETS_TO_CACHE = [
-    "./",
-    "index.html",
-    "style.css",
-    "script.js",
-    "manifest.json",
-    "sw.js",
-    "Nevera-Regular.otf"
+    "/",
+    "/index.html",
+    "/style.css",
+    "/script.js",
+    "/manifest.json",
+    "/Nevera-Regular.otf",
+    "/icon.svg",
+    "/icon-192.png",
+    "/icon-512.png",
+    "/icon-maskable-512.png",
+    "/apple-touch-icon.png"
 ];
 
-// Install: Save files to iPad memory
 self.addEventListener("install", function(event) {
     event.waitUntil(
         caches.open(CACHE_NAME).then(function(cache) {
-            console.log("AOD_SYSTEM: LOCAL_STORAGE_SYNCED");
-            return cache.addAll(ASSETS_TO_CACHE);
+            return Promise.all(
+                ASSETS_TO_CACHE.map(function(url) {
+                    return cache.add(new Request(url, { cache: "reload" })).catch(function(err) {
+                        console.warn("AOD_SW: Precache skipped for", url, err);
+                    });
+                })
+            );
+        }).then(function() {
+            console.log("AOD_SYSTEM: OFFLINE_CACHE_LOCKED");
+            return self.skipWaiting();
         })
     );
-    self.skipWaiting();
 });
 
-// Activate: Clean up old versions to stay lightweight [cite: 2026-02-27]
 self.addEventListener("activate", function(event) {
     event.waitUntil(
         caches.keys().then(function(cacheNames) {
@@ -36,21 +45,71 @@ self.addEventListener("activate", function(event) {
                     }
                 })
             );
+        }).then(function() {
+            return self.clients.claim();
         })
     );
-    return self.clients.claim();
 });
 
-// Fetch: INTERCEPT NETWORK ERRORS [cite: 2025-10-02]
+self.addEventListener("message", function(event) {
+    if (event.data && event.data.type === "SKIP_WAITING") {
+        self.skipWaiting();
+    }
+});
+
 self.addEventListener("fetch", function(event) {
+    const request = event.request;
+
+    // Only handle GET requests
+    if (request.method !== "GET") {
+        return;
+    }
+
+    const requestUrl = new URL(request.url);
+
+    // Let cross-origin requests (e.g. latency ping) bypass SW so offline fails cleanly without hanging
+    if (requestUrl.origin !== self.location.origin) {
+        return;
+    }
+
+    // Navigation requests: serve cached shell immediately if available, refresh in background
+    if (request.mode === "navigate") {
+        event.respondWith(
+            caches.match("/index.html", { ignoreSearch: true }).then(function(cachedIndex) {
+                const networkUpdate = fetch(request).then(function(networkResponse) {
+                    if (networkResponse && networkResponse.ok) {
+                        const copy = networkResponse.clone();
+                        caches.open(CACHE_NAME).then(function(cache) {
+                            cache.put("/index.html", copy);
+                        });
+                    }
+                    return networkResponse;
+                }).catch(function() {
+                    return cachedIndex;
+                });
+
+                return cachedIndex || networkUpdate;
+            })
+        );
+        return;
+    }
+
+    // Same-origin static assets: Cache-first with background revalidation
     event.respondWith(
-        caches.match(event.request).then(function(cachedResponse) {
-            // Return cached file immediately if found (instantly offline)
-            if (cachedResponse) {
+        caches.match(request, { ignoreSearch: true }).then(function(cachedResponse) {
+            const networkFetch = fetch(request).then(function(networkResponse) {
+                if (networkResponse && networkResponse.ok) {
+                    const copy = networkResponse.clone();
+                    caches.open(CACHE_NAME).then(function(cache) {
+                        cache.put(request, copy);
+                    });
+                }
+                return networkResponse;
+            }).catch(function() {
                 return cachedResponse;
-            }
-            // Fallback to network only if not in cache
-            return fetch(event.request);
+            });
+
+            return cachedResponse || networkFetch;
         })
     );
 });
