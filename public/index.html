@@ -23,11 +23,12 @@
 
         <nav class="sidebar" id="sidebar" aria-label="System commands">
             <button type="button" class="nav-btn" onclick="copyTime()">COPY</button>
-            <button type="button" class="nav-btn" id="glowBtn" onclick="toggleNightMode()">GLOW</button>
+            <button type="button" class="nav-btn" id="glowBtn" onclick="openGlowModal()" title="Pick &amp; add glowing colors from spectrum">GLOW</button>
             <button type="button" class="nav-btn" onclick="reloadApp()">RELOAD</button>
             <button type="button" class="nav-btn" onclick="sendCommandPacket()">SEND</button>
+            <button type="button" class="nav-btn" id="fontBtn" onclick="toggleFontFamily()" title="Switch between Nevera and Alexana fonts">FONT</button>
             <button type="button" class="nav-btn" id="cmdBtn" onclick="toggleTerminalDrawer()">CMD</button>
-            <button type="button" class="nav-btn install-btn" id="installBtn" onclick="triggerPWAInstall()" hidden>INSTALL</button>
+            <button type="button" class="nav-btn install-btn" id="addDeviceBtn" onclick="openAddDeviceModal()" title="Add locally as Standalone Website and App">ADD</button>
         </nav>
 
         <section class="clock-group" id="clockGroup">
@@ -56,7 +57,7 @@
                 <span class="label">PACKET_DROP</span>
                 <span id="loss" class="value">0%</span>
             </div>
-            <div class="tracker-col logs-col" onclick="toggleTerminalDrawer()" role="button" tabindex="0" title="Open Nevera Offline Terminal">
+            <div class="tracker-col logs-col" onclick="toggleTerminalDrawer()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleTerminalDrawer();}" role="button" tabindex="0" title="Open Nevera Offline Terminal">
                 <span class="label">NEVERA_TERMINAL_V2 <span class="label-hint">[TAP FOR CMD]</span></span>
                 <div class="terminal-container">
                     <div id="packet-pulse" class="packet-line"></div>
@@ -67,7 +68,7 @@
     </main>
 
     <!-- Offline Command Console & Local Outbox Drawer -->
-    <section class="zen-drawer" id="cmdDrawer" hidden aria-label="Nevera Offline Command Terminal">
+    <section class="zen-drawer" id="cmdDrawer" hidden aria-label="Nevera Offline Command Terminal" onclick="if(event.target===this)toggleTerminalDrawer(false)">
         <div class="zen-drawer-panel">
             <div class="zen-drawer-header">
                 <span class="zen-drawer-title">NEVERA_TERMINAL_V2 // OFFLINE_SHELL</span>
@@ -77,8 +78,11 @@
                 <button type="button" class="quick-cmd" onclick="runTerminalCommand('help')">HELP</button>
                 <button type="button" class="quick-cmd" onclick="runTerminalCommand('status')">STATUS</button>
                 <button type="button" class="quick-cmd" onclick="runTerminalCommand('send')">SEND</button>
+                <button type="button" class="quick-cmd" onclick="runTerminalCommand('glow')">GLOW</button>
+                <button type="button" class="quick-cmd" onclick="runTerminalCommand('font')">FONT</button>
                 <button type="button" class="quick-cmd" onclick="runTerminalCommand('logs')">LOGS</button>
                 <button type="button" class="quick-cmd" onclick="runTerminalCommand('export')">EXPORT</button>
+                <button type="button" class="quick-cmd" onclick="runTerminalCommand('save')">SAVE HTML</button>
                 <button type="button" class="quick-cmd" onclick="runTerminalCommand('clear')">CLEAR</button>
             </div>
             <div class="zen-console-output" id="consoleOutput"></div>
@@ -98,16 +102,76 @@
         </div>
     </section>
 
-    <!-- iPadOS / iOS Guided Offline Install Modal -->
-    <section class="zen-modal" id="iosInstallModal" hidden aria-label="Install on iPad">
-        <div class="zen-modal-panel">
-            <h2 class="zen-modal-title">INSTALL ZEN AOD FOR OFFLINE USE</h2>
-            <p class="zen-modal-copy">
-                1. Tap the <strong>Share</strong> icon in the Safari toolbar.<br>
-                2. Scroll down and tap <strong>Add to Home Screen</strong>.<br>
-                3. Launch from your Home Screen to open, run, and execute all commands 100% offline.
-            </p>
-            <button type="button" class="zen-close-btn zen-modal-close" onclick="closeIosInstallModal()">GOT IT</button>
+    <!-- Unified Add to Device Modal (App + Standalone Local Website) -->
+    <section class="zen-modal" id="addDeviceModal" hidden aria-label="Add to Device" onclick="if(event.target===this)closeAddDeviceModal()">
+        <div class="zen-modal-panel zen-add-panel">
+            <div class="zen-drawer-header">
+                <span class="zen-drawer-title">ADD TO DEVICE // APP &amp; STANDALONE WEB</span>
+                <button type="button" class="zen-close-btn" onclick="closeAddDeviceModal()">CLOSE</button>
+            </div>
+
+            <div class="add-cache-status" id="offlineCacheStatus">OFFLINE CACHE: CHECKING...</div>
+
+            <div class="add-option-card">
+                <div class="add-option-head">
+                    <span class="add-option-title">1. INSTALL AS AN APP</span>
+                    <span class="add-option-tag" id="appModeBadge">PWA</span>
+                </div>
+                <p class="zen-modal-copy" id="appInstallHint">
+                    Adds Zen AOD to your Home Screen or App Dock so it launches full-screen and runs completely offline.
+                </p>
+                <button type="button" class="zen-action-btn" id="installAppBtn" onclick="installAsApp()">INSTALL APP</button>
+            </div>
+
+            <div class="add-option-card">
+                <div class="add-option-head">
+                    <span class="add-option-title">2. SAVE AS STANDALONE WEBSITE</span>
+                    <span class="add-option-tag">HTML</span>
+                </div>
+                <p class="zen-modal-copy">
+                    Downloads a single self-contained <strong>autai-zen-standalone.html</strong> file (with embedded font, styles, and offline commands) you can open locally anytime without a server.
+                </p>
+                <button type="button" class="zen-action-btn zen-action-secondary" id="saveWebsiteBtn" onclick="downloadStandaloneWebsite()">DOWNLOAD STANDALONE WEBSITE</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- Interactive Glow Spectrum Color Studio -->
+    <section class="zen-modal zen-glow-backdrop" id="glowModal" hidden aria-label="Glow Spectrum Picker" onclick="if(event.target===this)closeGlowModal()">
+        <div class="zen-modal-panel zen-glow-panel">
+            <div class="zen-drawer-header">
+                <span class="zen-drawer-title">GLOW SPECTRUM // CUSTOM AURA</span>
+                <div class="glow-header-actions">
+                    <button type="button" class="zen-close-btn glow-state-btn" id="glowToggleBtn" onclick="toggleNightMode()">GLOW: OFF</button>
+                    <button type="button" class="zen-close-btn" onclick="closeGlowModal()">CLOSE</button>
+                </div>
+            </div>
+
+            <div class="spectrum-stage" id="spectrumStage">
+                <canvas id="glowSpectrumCanvas" class="spectrum-canvas" width="360" height="160"></canvas>
+                <div id="spectrumCursor" class="spectrum-cursor" aria-hidden="true"></div>
+            </div>
+
+            <div class="spectrum-controls">
+                <label class="spectrum-slider-label" for="glowSatSlider">
+                    <span>INTENSITY</span>
+                    <span id="glowSatReadout">100%</span>
+                </label>
+                <input type="range" id="glowSatSlider" class="spectrum-slider" min="25" max="100" value="100" oninput="handleSaturationSlide(this.value)">
+            </div>
+
+            <div class="glow-selected-row">
+                <div class="glow-preview-meta">
+                    <span class="glow-preview-swatch" id="glowPreviewSwatch"></span>
+                    <span class="glow-hex-readout" id="glowHexReadout">#FF9F0A</span>
+                </div>
+                <button type="button" class="zen-action-btn glow-add-btn" id="addGlowColorBtn" onclick="addCurrentGlowColor()">+ ADD GLOW COLOR</button>
+            </div>
+
+            <div class="glow-palette-section">
+                <span class="label">SAVED GLOW PALETTE</span>
+                <div class="glow-palette-list" id="glowPaletteList"></div>
+            </div>
         </div>
     </section>
 

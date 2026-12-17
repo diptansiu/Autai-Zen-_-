@@ -1,9 +1,9 @@
 /**
- * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER (v6)
- * Enables instant offline open, reload, and full command execution.
+ * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER (v7)
+ * Enables instant offline open, reload, web-font caching, and full command execution.
  */
 
-const CACHE_NAME = "autai-zen-v6";
+const CACHE_NAME = "autai-zen-v7";
 const ASSETS_TO_CACHE = [
     "/",
     "/index.html",
@@ -11,6 +11,8 @@ const ASSETS_TO_CACHE = [
     "/script.js",
     "/manifest.json",
     "/Nevera-Regular.otf",
+    "/Alexana.woff",
+    "/favicon.ico",
     "/icon.svg",
     "/icon-192.png",
     "/icon-512.png",
@@ -67,7 +69,30 @@ self.addEventListener("fetch", function(event) {
 
     const requestUrl = new URL(request.url);
 
-    // Let cross-origin requests (e.g. latency ping) bypass SW so offline fails cleanly without hanging
+    // Cache-First for external web fonts (Alexana from fonts.cdnfonts.com)
+    if (requestUrl.hostname === "fonts.cdnfonts.com") {
+        event.respondWith(
+            caches.match(request, { ignoreSearch: true }).then(function(cachedFont) {
+                if (cachedFont) {
+                    return cachedFont;
+                }
+                return fetch(request).then(function(networkResponse) {
+                    if (networkResponse && networkResponse.ok) {
+                        const copy = networkResponse.clone();
+                        caches.open(CACHE_NAME).then(function(cache) {
+                            cache.put(request, copy);
+                        });
+                    }
+                    return networkResponse;
+                }).catch(function() {
+                    return caches.match("/Alexana.woff");
+                });
+            })
+        );
+        return;
+    }
+
+    // Let other cross-origin requests (e.g. latency ping) bypass SW so offline fails cleanly without hanging
     if (requestUrl.origin !== self.location.origin) {
         return;
     }
