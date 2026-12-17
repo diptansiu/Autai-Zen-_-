@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Autai-_- Zen</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body id="aod-body">
+    <div class="bg-asset"></div>
+    <main class="zen-layout">
+        <header id="day" class="top-day-header">SATURDAY</header>
+        <nav class="sidebar">
+            <button class="nav-btn" onclick="copyTime()">COPY</button>
+            <button class="nav-btn" onclick="toggleNightMode()">GLOW</button>
+            <button class="nav-btn" onclick="location.reload()">RELOAD</button>
+            <button class="nav-btn">SEND</button>
+        </nav>
+        <section class="clock-group">
+            <div class="status-capsule">
+                <span class="breathing-dot" id="statusDot"></span>
+                <span class="hero-name">DIPTANSHU MEHER — SYSTEM ACTIVE</span>
+            </div>
+            <div class="main-time-container">
+                <h1 id="time" class="num-font">00:00</h1>
+                <div id="ms-pulse" class="ms-font">00</div>
+            </div>
+            <div class="minimal-meta">
+                <span id="fullDate">28/02/2026</span> • <span id="temp">24°C</span>
+            </div>
+        </section>
+        <footer class="network-tracker">
+            <div class="tracker-col">
+                <span class="label">PING_FREQ</span>
+                <div class="value-group"><span id="lat" class="value neon-text">--</span><small>MS</small></div>
+            </div>
+            <div class="tracker-col">
+                <span class="label">PACKET_DROP</span>
+                <span id="loss" class="value">0%</span>
+            </div>
+            <div class="tracker-col logs-col">
+                <span class="label">NEVERA_TERMINAL_V2</span>
+                <div class="terminal-container">
+                    <div id="packet-pulse" class="packet-line"></div>
+                    <span id="log">LINK_STABLE // 20MS</span>
+                </div>
+            </div>
+        </footer>
+    </main>
+    <script src="script.js"></script>
+</body>
+</html>
