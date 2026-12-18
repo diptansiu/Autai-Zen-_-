@@ -22,16 +22,16 @@
         <header id="day" class="top-day-header">SATURDAY</header>
 
         <nav class="sidebar" id="sidebar" aria-label="System commands">
-            <button type="button" class="nav-btn" onclick="copyTime()">COPY</button>
-            <button type="button" class="nav-btn" id="glowBtn" onclick="openGlowModal()" title="Pick &amp; add glowing colors from spectrum">GLOW</button>
-            <button type="button" class="nav-btn" onclick="reloadApp()">RELOAD</button>
-            <button type="button" class="nav-btn" onclick="sendCommandPacket()">SEND</button>
-            <button type="button" class="nav-btn" id="fontBtn" onclick="toggleFontFamily()" title="Switch between Nevera and Alexana fonts">FONT</button>
-            <button type="button" class="nav-btn" id="cmdBtn" onclick="toggleTerminalDrawer()">CMD</button>
-            <button type="button" class="nav-btn install-btn" id="addDeviceBtn" onclick="openAddDeviceModal()" title="Add locally as Standalone Website and App">ADD</button>
+            <button type="button" class="nav-btn" id="copyBtn" title="Copy current time and date">COPY</button>
+            <button type="button" class="nav-btn" id="glowBtn" title="Pick &amp; add glowing colors from spectrum">GLOW</button>
+            <button type="button" class="nav-btn" id="reloadBtn" title="Reload from local cache">RELOAD</button>
+            <button type="button" class="nav-btn" id="sendBtn" title="Save local snapshot packet">SEND</button>
+            <button type="button" class="nav-btn" id="fontBtn" title="Switch between Nevera and Alexana fonts">FONT</button>
+            <button type="button" class="nav-btn" id="cmdBtn" title="Open Nevera offline command terminal">CMD</button>
+            <button type="button" class="nav-btn install-btn" id="addDeviceBtn" title="Add locally as Standalone Website and App">ADD</button>
         </nav>
 
-        <section class="clock-group" id="clockGroup">
+        <section class="clock-group" id="clockGroup" aria-label="Always-On Display clock">
             <div class="status-capsule" id="statusCapsule">
                 <span class="breathing-dot" id="statusDot"></span>
                 <span class="hero-name">DIPTANSHU MEHER — <span id="systemStateText">SYSTEM ACTIVE</span></span>
@@ -44,70 +44,124 @@
             </div>
 
             <div class="minimal-meta">
-                <span id="fullDate">28/02/2026</span> • <span id="amPmLabel">AM</span> • <span id="temp">24°C</span>
+                <span id="fullDate">--/--/----</span> • <span id="amPmLabel">AM</span> • <span id="temp" title="No hardware temperature sensor connected">TEMP N/A</span>
             </div>
         </section>
 
         <footer class="network-tracker" id="networkTracker">
-            <div class="tracker-col">
-                <span class="label">PING_FREQ</span>
+            <div class="tracker-col" title="Measured HTTP round-trip latency (not ICMP ping)">
+                <span class="label" id="latLabel">HTTP_RTT</span>
                 <div class="value-group"><span id="lat" class="value neon-text">--</span><small id="latUnit">MS</small></div>
             </div>
-            <div class="tracker-col">
+            <div class="tracker-col" title="Packet drop percentage requires an active sequence/ack transport">
                 <span class="label">PACKET_DROP</span>
-                <span id="loss" class="value">0%</span>
+                <span id="loss" class="value">N/A</span>
             </div>
-            <div class="tracker-col logs-col" onclick="toggleTerminalDrawer()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleTerminalDrawer();}" role="button" tabindex="0" title="Open Nevera Offline Terminal">
+            <div class="tracker-col logs-col" id="logsTrigger" role="button" tabindex="0" aria-label="Open Nevera Offline Terminal" title="Open Nevera Offline Terminal">
                 <span class="label">NEVERA_TERMINAL_V2 <span class="label-hint">[TAP FOR CMD]</span></span>
                 <div class="terminal-container">
                     <div id="packet-pulse" class="packet-line"></div>
-                    <span id="log">LINK_STABLE // READY</span>
+                    <span id="log">LOCAL_READY // STANDBY</span>
                 </div>
             </div>
         </footer>
     </main>
 
+    <!-- Non-blocking Service Worker Update Banner -->
+    <div class="zen-update-banner" id="swUpdateBanner" hidden role="status" aria-live="polite">
+        <span class="zen-update-text">UPDATE READY — NEW OFFLINE BUILD</span>
+        <div class="zen-update-actions">
+            <button type="button" class="zen-close-btn zen-update-apply" id="applySwUpdateBtn">ACTIVATE</button>
+            <button type="button" class="zen-close-btn" id="dismissSwUpdateBtn" aria-label="Dismiss update notification">LATER</button>
+        </div>
+    </div>
+
     <!-- Offline Command Console & Local Outbox Drawer -->
-    <section class="zen-drawer" id="cmdDrawer" hidden aria-label="Nevera Offline Command Terminal" onclick="if(event.target===this)toggleTerminalDrawer(false)">
+    <section class="zen-drawer" id="cmdDrawer" hidden aria-label="Nevera Offline Command Terminal">
         <div class="zen-drawer-panel">
             <div class="zen-drawer-header">
-                <span class="zen-drawer-title">NEVERA_TERMINAL_V2 // OFFLINE_SHELL</span>
-                <button type="button" class="zen-close-btn" onclick="toggleTerminalDrawer(false)">CLOSE</button>
+                <span class="zen-drawer-title">NEVERA_TERMINAL_V2 // LOCAL_SHELL</span>
+                <div class="zen-drawer-controls">
+                    <button type="button" class="zen-close-btn" id="importPacketsBtn" title="Import packet JSON">IMPORT</button>
+                    <button type="button" class="zen-close-btn" id="backupNowBtn" title="Export full local backup JSON">BACKUP</button>
+                    <button type="button" class="zen-close-btn" id="restoreBackupBtn" title="Restore from local backup JSON">RESTORE</button>
+                    <button type="button" class="zen-close-btn" id="openDiagBtn" title="Inspect local runtime diagnostics">DIAG</button>
+                    <button type="button" class="zen-close-btn" id="clearPacketsBtn" title="Clear local outbox history">CLEAR PKTS</button>
+                    <button type="button" class="zen-close-btn" id="closeCmdBtn">CLOSE</button>
+                </div>
             </div>
-            <div class="zen-quick-cmds">
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('help')">HELP</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('status')">STATUS</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('send')">SEND</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('glow')">GLOW</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('font')">FONT</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('logs')">LOGS</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('export')">EXPORT</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('save')">SAVE HTML</button>
-                <button type="button" class="quick-cmd" onclick="runTerminalCommand('clear')">CLEAR</button>
+            <input type="file" id="packetImportInput" accept="application/json,.json" hidden aria-hidden="true">
+            <input type="file" id="backupImportInput" accept="application/json,.json" hidden aria-hidden="true">
+            <div class="zen-quick-cmds" id="quickCmdBar">
+                <button type="button" class="quick-cmd" data-cmd="help">HELP</button>
+                <button type="button" class="quick-cmd" data-cmd="status">STATUS</button>
+                <button type="button" class="quick-cmd" data-cmd="clock">CLOCK</button>
+                <button type="button" class="quick-cmd" data-cmd="send">SEND</button>
+                <button type="button" class="quick-cmd" data-cmd="packets">PACKETS</button>
+                <button type="button" class="quick-cmd" data-cmd="logs">LOGS</button>
+                <button type="button" class="quick-cmd" data-cmd="export">EXPORT</button>
+                <button type="button" class="quick-cmd" data-cmd="storage">STORAGE</button>
+                <button type="button" class="quick-cmd" data-cmd="cache">CACHE</button>
+                <button type="button" class="quick-cmd" data-cmd="diagnostics">DIAG</button>
+                <button type="button" class="quick-cmd" data-cmd="clear">CLEAR</button>
             </div>
-            <div class="zen-console-output" id="consoleOutput"></div>
-            <form class="zen-console-form" id="consoleForm" onsubmit="handleTerminalSubmit(event)">
+            <div class="zen-console-output" id="consoleOutput" aria-live="polite"></div>
+            <form class="zen-console-form" id="consoleForm">
                 <span class="prompt-prefix">&gt;</span>
                 <input
                     type="text"
                     id="consoleInput"
                     class="zen-console-input"
-                    placeholder="Type command (help, note <text>, glow, copy, send, export)..."
+                    placeholder="Type command (help, packets, backup, restore, diagnostics, send)..."
                     autocomplete="off"
                     autocapitalize="none"
                     spellcheck="false"
+                    aria-label="Terminal command input"
                 >
                 <button type="submit" class="zen-run-btn">RUN</button>
             </form>
         </div>
     </section>
 
+    <!-- Backup Restore Preview & Confirmation Modal -->
+    <section class="zen-modal" id="restoreModal" hidden aria-label="Restore Backup Preview">
+        <div class="zen-modal-panel">
+            <div class="zen-drawer-header">
+                <span class="zen-drawer-title">LOCAL BACKUP // RESTORE PREVIEW</span>
+                <button type="button" class="zen-close-btn" id="cancelRestoreBtn">CANCEL</button>
+            </div>
+            <p class="zen-modal-copy" id="restorePreviewSummary">Inspecting backup file...</p>
+            <div class="zen-restore-checks">
+                <label class="zen-check-row"><input type="checkbox" id="restoreOptSettings" checked> Restore Theme, Font &amp; Glow Settings</label>
+                <label class="zen-check-row"><input type="checkbox" id="restoreOptPalette" checked> Restore Saved Glow Palette</label>
+                <label class="zen-check-row"><input type="checkbox" id="restoreOptPackets" checked> Restore Local Packet Outbox</label>
+                <label class="zen-check-row"><input type="checkbox" id="restoreOptLogs"> Restore Terminal Log History</label>
+                <label class="zen-check-row"><input type="checkbox" id="restoreReplaceCheck"> Replace existing selected data (unchecked merges safely)</label>
+            </div>
+            <button type="button" class="zen-action-btn" id="confirmRestoreBtn">CONFIRM &amp; RESTORE SELECTED</button>
+        </div>
+    </section>
+
+    <!-- Honest Local Diagnostics Modal -->
+    <section class="zen-modal" id="diagnosticsModal" hidden aria-label="Local System Diagnostics">
+        <div class="zen-modal-panel">
+            <div class="zen-drawer-header">
+                <span class="zen-drawer-title">LOCAL DIAGNOSTICS // RUNTIME STATE</span>
+                <div class="zen-drawer-controls">
+                    <button type="button" class="zen-close-btn" id="refreshDiagnosticsBtn">REFRESH</button>
+                    <button type="button" class="zen-close-btn" id="closeDiagnosticsBtn">CLOSE</button>
+                </div>
+            </div>
+            <div class="zen-diag-list" id="diagnosticsList"></div>
+        </div>
+    </section>
+
     <!-- Unified Add to Device Modal (App + Standalone Local Website) -->
-    <section class="zen-modal" id="addDeviceModal" hidden aria-label="Add to Device" onclick="if(event.target===this)closeAddDeviceModal()">
+    <section class="zen-modal" id="addDeviceModal" hidden aria-label="Add to Device">
         <div class="zen-modal-panel zen-add-panel">
             <div class="zen-drawer-header">
                 <span class="zen-drawer-title">ADD TO DEVICE // APP &amp; STANDALONE WEB</span>
-                <button type="button" class="zen-close-btn" onclick="closeAddDeviceModal()">CLOSE</button>
+                <button type="button" class="zen-close-btn" id="closeAddDeviceBtn">CLOSE</button>
             </div>
 
             <div class="add-cache-status" id="offlineCacheStatus">OFFLINE CACHE: CHECKING...</div>
@@ -118,9 +172,9 @@
                     <span class="add-option-tag" id="appModeBadge">PWA</span>
                 </div>
                 <p class="zen-modal-copy" id="appInstallHint">
-                    Adds Zen AOD to your Home Screen or App Dock so it launches full-screen and runs completely offline.
+                    Adds Zen AOD to your Home Screen or App Dock so it launches full-screen and runs completely offline via Service Worker &amp; IndexedDB.
                 </p>
-                <button type="button" class="zen-action-btn" id="installAppBtn" onclick="installAsApp()">INSTALL APP</button>
+                <button type="button" class="zen-action-btn" id="installAppBtn">INSTALL APP</button>
             </div>
 
             <div class="add-option-card">
@@ -129,21 +183,21 @@
                     <span class="add-option-tag">HTML</span>
                 </div>
                 <p class="zen-modal-copy">
-                    Downloads a single self-contained <strong>autai-zen-standalone.html</strong> file (with embedded font, styles, and offline commands) you can open locally anytime without a server.
+                    Downloads a single self-contained <strong>autai-zen-standalone.html</strong> file (with embedded fonts, styles, and offline commands). Note: file:// opens run without Service Workers and use isolated file-origin storage.
                 </p>
-                <button type="button" class="zen-action-btn zen-action-secondary" id="saveWebsiteBtn" onclick="downloadStandaloneWebsite()">DOWNLOAD STANDALONE WEBSITE</button>
+                <button type="button" class="zen-action-btn zen-action-secondary" id="saveWebsiteBtn">DOWNLOAD STANDALONE WEBSITE</button>
             </div>
         </div>
     </section>
 
     <!-- Interactive Glow Spectrum Color Studio -->
-    <section class="zen-modal zen-glow-backdrop" id="glowModal" hidden aria-label="Glow Spectrum Picker" onclick="if(event.target===this)closeGlowModal()">
+    <section class="zen-modal zen-glow-backdrop" id="glowModal" hidden aria-label="Glow Spectrum Picker">
         <div class="zen-modal-panel zen-glow-panel">
             <div class="zen-drawer-header">
                 <span class="zen-drawer-title">GLOW SPECTRUM // CUSTOM AURA</span>
                 <div class="glow-header-actions">
-                    <button type="button" class="zen-close-btn glow-state-btn" id="glowToggleBtn" onclick="toggleNightMode()">GLOW: OFF</button>
-                    <button type="button" class="zen-close-btn" onclick="closeGlowModal()">CLOSE</button>
+                    <button type="button" class="zen-close-btn glow-state-btn" id="glowToggleBtn">GLOW: OFF</button>
+                    <button type="button" class="zen-close-btn" id="closeGlowBtn">CLOSE</button>
                 </div>
             </div>
 
@@ -157,7 +211,7 @@
                     <span>INTENSITY</span>
                     <span id="glowSatReadout">100%</span>
                 </label>
-                <input type="range" id="glowSatSlider" class="spectrum-slider" min="25" max="100" value="100" oninput="handleSaturationSlide(this.value)">
+                <input type="range" id="glowSatSlider" class="spectrum-slider" min="25" max="100" value="100">
             </div>
 
             <div class="glow-selected-row">
@@ -165,7 +219,22 @@
                     <span class="glow-preview-swatch" id="glowPreviewSwatch"></span>
                     <span class="glow-hex-readout" id="glowHexReadout">#FF9F0A</span>
                 </div>
-                <button type="button" class="zen-action-btn glow-add-btn" id="addGlowColorBtn" onclick="addCurrentGlowColor()">+ ADD GLOW COLOR</button>
+                <button type="button" class="zen-action-btn glow-apply-btn" id="applyGlowColorBtn">APPLY COLOR</button>
+                <button type="button" class="zen-action-btn zen-action-secondary glow-add-btn" id="addGlowColorBtn">+ PALETTE</button>
+            </div>
+
+            <div class="glow-btn-color-row">
+                <div class="glow-btn-color-info">
+                    <span class="label">GLOW BUTTON</span>
+                    <div class="glow-btn-badge">
+                        <span class="glow-btn-dot" id="glowBtnColorDot"></span>
+                        <span class="glow-btn-hex" id="glowBtnColorReadout">DEFAULT</span>
+                    </div>
+                </div>
+                <div class="glow-btn-actions">
+                    <button type="button" class="zen-action-btn glow-set-btn" id="applyGlowBtnColorBtn">APPLY TO GLOW BTN</button>
+                    <button type="button" class="zen-close-btn" id="resetGlowBtnColorBtn">RESET</button>
+                </div>
             </div>
 
             <div class="glow-palette-section">
@@ -176,8 +245,9 @@
     </section>
 
     <!-- Non-intrusive Command Feedback Toast -->
-    <div class="zen-toast" id="toastNotice" hidden></div>
+    <div class="zen-toast" id="toastNotice" hidden role="status" aria-live="polite"></div>
 
+    <script src="/zen-core.js"></script>
     <script src="/script.js"></script>
 </body>
 </html>

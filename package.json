@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node --check server.js && node --check public/script.js && node --check public/sw.js",
-    "lint": "node --check server.js && node --check public/script.js && node --check public/sw.js"
+    "build": "node --check server.js && node --check public/zen-core.js && node --check public/script.js && node --check public/sw.js",
+    "lint": "node --check server.js && node --check public/zen-core.js && node --check public/script.js && node --check public/sw.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "express": "^4.21.2"

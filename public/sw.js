@@ -1,116 +1,178 @@
 /**
- * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER (v7)
- * Enables instant offline open, reload, web-font caching, and full command execution.
+ * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER (v9)
+ * 100% local asset caching (including bundled Nevera & Alexana fonts),
+ * live /api/* bypass, cache diagnostics, and user-controlled update activation.
  */
 
-const CACHE_NAME = "autai-zen-v7";
-const ASSETS_TO_CACHE = [
-    "/",
-    "/index.html",
-    "/style.css",
-    "/script.js",
-    "/manifest.json",
-    "/Nevera-Regular.otf",
-    "/Alexana.woff",
-    "/favicon.ico",
-    "/icon.svg",
-    "/icon-192.png",
-    "/icon-512.png",
-    "/icon-maskable-512.png",
-    "/apple-touch-icon.png"
+const CACHE_NAME = 'autai-zen-v9';
+
+const ESSENTIAL_ASSETS = [
+    '/',
+    '/index.html',
+    '/style.css',
+    '/zen-core.js',
+    '/script.js',
+    '/manifest.json',
+    '/Nevera-Regular.otf',
+    '/Alexana.woff',
+    '/icon.svg',
+    '/apple-touch-icon.png'
 ];
 
-self.addEventListener("install", function(event) {
+const OPTIONAL_ASSETS = [
+    '/favicon.ico',
+    '/icon-192.png',
+    '/icon-512.png',
+    '/icon-maskable-512.png'
+];
+
+self.addEventListener('install', function(event) {
     event.waitUntil(
-        caches.open(CACHE_NAME).then(function(cache) {
-            return Promise.all(
-                ASSETS_TO_CACHE.map(function(url) {
-                    return cache.add(new Request(url, { cache: "reload" })).catch(function(err) {
-                        console.warn("AOD_SW: Precache skipped for", url, err);
+        caches.open(CACHE_NAME).then(async function(cache) {
+            await Promise.all(
+                ESSENTIAL_ASSETS.map(function(url) {
+                    return cache.add(new Request(url, { cache: 'reload' }));
+                })
+            );
+
+            await Promise.allSettled(
+                OPTIONAL_ASSETS.map(function(url) {
+                    return cache.add(new Request(url, { cache: 'reload' })).catch(function(err) {
+                        console.warn('AOD_SW: Optional asset skipped:', url, err);
                     });
                 })
             );
-        }).then(function() {
-            console.log("AOD_SYSTEM: OFFLINE_CACHE_LOCKED");
-            return self.skipWaiting();
+
+            if (!self.registration || !self.registration.active) {
+                await self.skipWaiting();
+            }
         })
     );
 });
 
-self.addEventListener("activate", function(event) {
+self.addEventListener('activate', function(event) {
     event.waitUntil(
         caches.keys().then(function(cacheNames) {
             return Promise.all(
                 cacheNames.map(function(cacheName) {
-                    if (cacheName !== CACHE_NAME) {
+                    if (cacheName !== CACHE_NAME && cacheName.startsWith('autai-zen-')) {
                         return caches.delete(cacheName);
                     }
+                    return Promise.resolve(false);
                 })
             );
         }).then(function() {
             return self.clients.claim();
+        }).then(function() {
+            return self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        }).then(function(clients) {
+            clients.forEach(function(client) {
+                client.postMessage({
+                    type: 'SW_ACTIVATED',
+                    cacheName: CACHE_NAME
+                });
+            });
         })
     );
 });
 
-self.addEventListener("message", function(event) {
-    if (event.data && event.data.type === "SKIP_WAITING") {
+const collectCacheDiagnostics = async function() {
+    const cache = await caches.open(CACHE_NAME);
+    const cachedRequests = await cache.keys();
+    const cachedPaths = new Set(cachedRequests.map(function(req) {
+        return new URL(req.url).pathname;
+    }));
+
+    const essentialCached = ESSENTIAL_ASSETS.filter(function(asset) {
+        return cachedPaths.has(asset);
+    }).length;
+    const optionalCached = OPTIONAL_ASSETS.filter(function(asset) {
+        return cachedPaths.has(asset);
+    }).length;
+
+    return {
+        type: 'CACHE_STATUS',
+        cacheName: CACHE_NAME,
+        essentialTotal: ESSENTIAL_ASSETS.length,
+        essentialCached: essentialCached,
+        optionalTotal: OPTIONAL_ASSETS.length,
+        optionalCached: optionalCached,
+        totalCached: cachedPaths.size,
+        offlineReady: essentialCached === ESSENTIAL_ASSETS.length
+    };
+};
+
+self.addEventListener('message', function(event) {
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.type === 'SKIP_WAITING') {
         self.skipWaiting();
+        return;
+    }
+
+    if (data.type === 'GET_CACHE_STATUS') {
+        const replyPromise = collectCacheDiagnostics().then(function(diagnostics) {
+            if (event.ports && event.ports[0]) {
+                event.ports[0].postMessage(diagnostics);
+            } else if (event.source && typeof event.source.postMessage === 'function') {
+                event.source.postMessage(diagnostics);
+            }
+        }).catch(function(err) {
+            const errorPayload = {
+                type: 'CACHE_STATUS',
+                cacheName: CACHE_NAME,
+                offlineReady: false,
+                error: err && err.message ? err.message : 'CACHE_CHECK_FAILED'
+            };
+            if (event.ports && event.ports[0]) {
+                event.ports[0].postMessage(errorPayload);
+            } else if (event.source && typeof event.source.postMessage === 'function') {
+                event.source.postMessage(errorPayload);
+            }
+        });
+
+        if (typeof event.waitUntil === 'function') {
+            event.waitUntil(replyPromise);
+        }
     }
 });
 
-self.addEventListener("fetch", function(event) {
+self.addEventListener('fetch', function(event) {
     const request = event.request;
-
-    // Only handle GET requests
-    if (request.method !== "GET") {
+    if (request.method !== 'GET') {
         return;
     }
 
     const requestUrl = new URL(request.url);
 
-    // Cache-First for external web fonts (Alexana from fonts.cdnfonts.com)
-    if (requestUrl.hostname === "fonts.cdnfonts.com") {
-        event.respondWith(
-            caches.match(request, { ignoreSearch: true }).then(function(cachedFont) {
-                if (cachedFont) {
-                    return cachedFont;
-                }
-                return fetch(request).then(function(networkResponse) {
-                    if (networkResponse && networkResponse.ok) {
-                        const copy = networkResponse.clone();
-                        caches.open(CACHE_NAME).then(function(cache) {
-                            cache.put(request, copy);
-                        });
-                    }
-                    return networkResponse;
-                }).catch(function() {
-                    return caches.match("/Alexana.woff");
-                });
-            })
-        );
+    // Always let live /api/* probes bypass SW cache
+    if (requestUrl.origin === self.location.origin && requestUrl.pathname.startsWith('/api/')) {
         return;
     }
 
-    // Let other cross-origin requests (e.g. latency ping) bypass SW so offline fails cleanly without hanging
+    // Bypass cross-origin probes cleanly so offline fails honestly
     if (requestUrl.origin !== self.location.origin) {
         return;
     }
 
-    // Navigation requests: serve cached shell immediately if available, refresh in background
-    if (request.mode === "navigate") {
+    if (request.mode === 'navigate') {
         event.respondWith(
-            caches.match("/index.html", { ignoreSearch: true }).then(function(cachedIndex) {
+            caches.match('/index.html', { ignoreSearch: true }).then(function(cachedIndex) {
                 const networkUpdate = fetch(request).then(function(networkResponse) {
                     if (networkResponse && networkResponse.ok) {
                         const copy = networkResponse.clone();
                         caches.open(CACHE_NAME).then(function(cache) {
-                            cache.put("/index.html", copy);
+                            cache.put('/index.html', copy);
                         });
                     }
                     return networkResponse;
                 }).catch(function() {
-                    return cachedIndex;
+                    return cachedIndex || new Response('Offline shell unavailable.', {
+                        status: 503,
+                        statusText: 'Service Unavailable',
+                        headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                    });
                 });
 
                 return cachedIndex || networkUpdate;
@@ -119,7 +181,6 @@ self.addEventListener("fetch", function(event) {
         return;
     }
 
-    // Same-origin static assets: Cache-first with background revalidation
     event.respondWith(
         caches.match(request, { ignoreSearch: true }).then(function(cachedResponse) {
             const networkFetch = fetch(request).then(function(networkResponse) {
@@ -131,7 +192,11 @@ self.addEventListener("fetch", function(event) {
                 }
                 return networkResponse;
             }).catch(function() {
-                return cachedResponse;
+                return cachedResponse || new Response('Asset unavailable offline.', {
+                    status: 503,
+                    statusText: 'Service Unavailable',
+                    headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+                });
             });
 
             return cachedResponse || networkFetch;

@@ -6,8 +6,7 @@
 
 @font-face {
     font-family: 'Alexana';
-    src: url('https://fonts.cdnfonts.com/s/114105/Alexana.woff') format('woff'),
-         url('/Alexana.woff') format('woff');
+    src: url('/Alexana.woff') format('woff');
     font-weight: 400;
     font-style: normal;
     font-display: swap;
@@ -300,6 +299,22 @@ body.night-mode .nav-btn.font-active {
 .nav-btn.install-btn {
     color: var(--accent-color);
     opacity: 0.85;
+}
+
+.nav-btn.has-button-glow {
+    opacity: 1;
+    color: var(--glow-btn-color, var(--glow-color));
+    background-color: var(--glow-btn-bg, var(--glow-soft));
+    border: 1px solid var(--glow-btn-border, var(--glow-border));
+    box-shadow: 0 0 14px var(--glow-btn-shadow, var(--glow-shadow)),
+                inset 0 0 8px var(--glow-btn-bg, var(--glow-soft));
+    text-shadow: 0 0 8px var(--glow-btn-color, var(--glow-color));
+}
+
+.nav-btn.has-button-glow:hover,
+.nav-btn.has-button-glow:focus-visible {
+    opacity: 1;
+    background-color: var(--glow-btn-bg, var(--glow-soft));
 }
 
 /* Network / Telemetry Footer */
@@ -881,9 +896,60 @@ body.night-mode .console-line.is-cmd {
     letter-spacing: 1.2px;
 }
 
-.glow-add-btn {
-    flex: 1;
+.glow-apply-btn {
+    flex: 1.2;
     width: auto;
+    border-color: var(--glow-border);
+    background-color: var(--glow-soft);
+}
+
+.glow-add-btn {
+    flex: 0.8;
+    width: auto;
+}
+
+.glow-btn-color-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.glow-btn-color-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.glow-btn-badge {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    letter-spacing: 1px;
+}
+
+.glow-btn-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background-color: rgba(255, 255, 255, 0.35);
+}
+
+.glow-btn-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.glow-set-btn {
+    width: auto;
+    padding: 7px 12px;
     border-color: var(--glow-border);
     background-color: var(--glow-soft);
 }
@@ -963,3 +1029,155 @@ body.night-mode .console-line.is-cmd {
     text-transform: uppercase;
     pointer-events: none;
 }
+
+.zen-update-banner[hidden] {
+    display: none !important;
+}
+
+.zen-update-banner {
+    position: fixed;
+    top: max(14px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 75;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background-color: rgba(16, 16, 18, 0.94);
+    border: 1px solid var(--accent-color);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
+    max-width: calc(100vw - 24px);
+}
+
+.zen-update-text {
+    font-size: 9px;
+    letter-spacing: 1.3px;
+    color: var(--accent-color);
+    white-space: nowrap;
+}
+
+.zen-update-actions,
+.zen-drawer-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.zen-update-apply {
+    border-color: rgba(52, 199, 89, 0.55);
+    background-color: rgba(52, 199, 89, 0.18);
+}
+
+.zen-danger-confirm {
+    border-color: rgba(255, 69, 58, 0.7);
+    background-color: rgba(255, 69, 58, 0.22);
+    color: #ff6961;
+}
+
+.zen-close-btn:focus-visible,
+.zen-run-btn:focus-visible,
+.quick-cmd:focus-visible,
+.zen-action-btn:focus-visible,
+.glow-swatch-chip:focus-visible,
+.logs-col:focus-visible {
+    outline: 1.5px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+/* Pause continuous GPU/CSS animations while tab is backgrounded */
+body.is-hidden .breathing-dot,
+body.is-hidden .ms-font,
+body.is-hidden .packet-line {
+    animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .breathing-dot,
+    .ms-font {
+        animation: none !important;
+        opacity: 0.78;
+    }
+
+    .packet-active {
+        animation: none !important;
+    }
+
+    .zen-layout,
+    .top-day-header,
+    .clock-group,
+    .status-capsule,
+    .num-font,
+    .ms-font,
+    .sidebar,
+    .nav-btn,
+    .network-tracker,
+    .zen-action-btn,
+    .glow-swatch-chip,
+    html,
+    body {
+        transition: none !important;
+    }
+}
+
+.zen-local-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.zen-restore-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.zen-check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 10px;
+    letter-spacing: 1px;
+    cursor: pointer;
+}
+
+.zen-diag-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 300px;
+    overflow-y: auto;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: rgba(0, 0, 0, 0.65);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 10px;
+    letter-spacing: 0.8px;
+}
+
+.zen-diag-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    padding-bottom: 4px;
+}
+
+.zen-diag-key {
+    opacity: 0.58;
+}
+
+.zen-diag-val {
+    text-align: right;
+    color: var(--accent-color);
+    word-break: break-word;
+}
+
