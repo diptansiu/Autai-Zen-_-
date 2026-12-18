@@ -43,6 +43,8 @@
         glowBtnColor: initialState.glowBtnColor,
         glowPalette: initialState.glowPalette.slice(),
         font: initialState.font,
+        reducedMotion: initialState.reducedMotion || 'auto',
+        wakeLockEnabled: Boolean(initialState.wakeLockEnabled),
         lastBackupAt: initialState.lastBackupAt,
         lastInitializedAt: initialState.lastInitializedAt,
         idbReady: false
@@ -81,6 +83,7 @@
         cmdDrawer: document.getElementById('cmdDrawer'),
         closeCmdBtn: document.getElementById('closeCmdBtn'),
         importPacketsBtn: document.getElementById('importPacketsBtn'),
+        backupScopeSelect: document.getElementById('backupScopeSelect'),
         backupNowBtn: document.getElementById('backupNowBtn'),
         restoreBackupBtn: document.getElementById('restoreBackupBtn'),
         openDiagBtn: document.getElementById('openDiagBtn'),
@@ -102,6 +105,7 @@
         cancelRestoreBtn: document.getElementById('cancelRestoreBtn'),
         diagnosticsModal: document.getElementById('diagnosticsModal'),
         diagnosticsList: document.getElementById('diagnosticsList'),
+        exportDiagnosticsBtn: document.getElementById('exportDiagnosticsBtn'),
         refreshDiagnosticsBtn: document.getElementById('refreshDiagnosticsBtn'),
         closeDiagnosticsBtn: document.getElementById('closeDiagnosticsBtn'),
         addDeviceModal: document.getElementById('addDeviceModal'),
@@ -111,6 +115,10 @@
         appInstallHint: document.getElementById('appInstallHint'),
         installAppBtn: document.getElementById('installAppBtn'),
         saveWebsiteBtn: document.getElementById('saveWebsiteBtn'),
+        wakeLockBadge: document.getElementById('wakeLockBadge'),
+        wakeLockHint: document.getElementById('wakeLockHint'),
+        wakeLockToggleBtn: document.getElementById('wakeLockToggleBtn'),
+        reducedMotionBtn: document.getElementById('reducedMotionBtn'),
         glowModal: document.getElementById('glowModal'),
         closeGlowBtn: document.getElementById('closeGlowBtn'),
         glowToggleBtn: document.getElementById('glowToggleBtn'),
@@ -148,6 +156,8 @@
     let resizeRafId = null;
     let clearPacketsArmed = false;
     let clearPacketsTimerId = null;
+    let wakeLockSentinel = null;
+    let resolvedStaticProbe = false;
 
     let currentGlowHex = initialState.glowColor;
     let spectrumState = { hue: 36, sat: 100, light: 52 };
@@ -161,6 +171,8 @@
     };
 
     const prefersReducedMotion = function() {
+        if (runtimeState.reducedMotion === 'reduce') return true;
+        if (runtimeState.reducedMotion === 'full') return false;
         return typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     };
@@ -181,6 +193,8 @@
             glowBtnColor: runtimeState.glowBtnColor,
             glowPalette: runtimeState.glowPalette,
             font: runtimeState.font,
+            reducedMotion: runtimeState.reducedMotion,
+            wakeLockEnabled: runtimeState.wakeLockEnabled,
             telemetryConfig: telemetryConfig,
             tempConfig: temperatureProvider.getConfig()
         };
@@ -189,10 +203,13 @@
         storageManager.writeJson(STORAGE_KEYS.GLOW_BTN_COLOR, snapshot.glowBtnColor);
         storageManager.writeJson(STORAGE_KEYS.GLOW_PALETTE, snapshot.glowPalette);
         storageManager.writeJson(STORAGE_KEYS.FONT, snapshot.font);
+        storageManager.writeJson(STORAGE_KEYS.REDUCED_MOTION, snapshot.reducedMotion);
+        storageManager.writeJson(STORAGE_KEYS.WAKE_LOCK_ENABLED, snapshot.wakeLockEnabled);
         storageManager.writeJson(STORAGE_KEYS.TELEMETRY_CONFIG, snapshot.telemetryConfig);
         storageManager.writeJson(STORAGE_KEYS.TEMP_CONFIG, snapshot.tempConfig);
         storageManager.writeJson(STORAGE_KEYS.SCHEMA_VERSION, Core.SCHEMA_VERSION);
         idbManager.saveSettingsMap(snapshot).catch(function() {});
+        idbManager.replacePalette(snapshot.glowPalette).catch(function() {});
     };
 
     const persistPacketsToAllStores = function(nextPackets) {
@@ -438,10 +455,15 @@
         const daySpacing = Math.round(Math.max(3, Math.min(16, dayPx * 0.2)));
 
         const rootStyle = document.documentElement.style;
+        rootStyle.setProperty('--vvh', height + 'px');
         rootStyle.setProperty('--clock-size', clockPx + 'px');
         rootStyle.setProperty('--sec-size', secPx + 'px');
         rootStyle.setProperty('--day-size', dayPx + 'px');
         rootStyle.setProperty('--day-spacing', daySpacing + 'px');
+
+        if (aodElements.body) {
+            aodElements.body.classList.toggle('is-standalone-pwa', isStandaloneMode());
+        }
     };
 
     const scheduleResponsiveLayout = function() {
@@ -592,14 +614,30 @@
         }, telemetryConfig.timeoutMs) : null;
 
         try {
-            const isSameOrigin = urlCheck.url.startsWith('/') ||
-                (window.location && urlCheck.url.startsWith(window.location.origin));
-            const response = await fetch(urlCheck.url, {
-                method: 'GET',
-                mode: isSameOrigin ? 'same-origin' : 'cors',
-                cache: 'no-store',
-                signal: controller ? controller.signal : undefined
-            });
+            const usingDefaultHealth = telemetryConfig.endpoint === Core.DEFAULT_HEALTH_ENDPOINT;
+            let activeUrl = (usingDefaultHealth && resolvedStaticProbe)
+                ? (Core.STATIC_HEALTH_ENDPOINT + '?probe=' + Date.now())
+                : urlCheck.url;
+
+            const probeFetch = function(targetUrl) {
+                const isSameOrigin = targetUrl.startsWith('/') ||
+                    (window.location && targetUrl.startsWith(window.location.origin));
+                return fetch(targetUrl, {
+                    method: 'GET',
+                    mode: isSameOrigin ? 'same-origin' : 'cors',
+                    cache: 'no-store',
+                    signal: controller ? controller.signal : undefined
+                });
+            };
+
+            let response = await probeFetch(activeUrl);
+
+            // Static HTTPS hosts (Cloudflare Pages, Netlify, GitHub Pages) have no Express /api/health
+            if (!response.ok && (response.status === 404 || response.status === 405) && usingDefaultHealth && !resolvedStaticProbe) {
+                resolvedStaticProbe = true;
+                activeUrl = Core.STATIC_HEALTH_ENDPOINT + '?probe=' + Date.now();
+                response = await probeFetch(activeUrl);
+            }
 
             if (timeoutId) window.clearTimeout(timeoutId);
 
@@ -608,7 +646,7 @@
             }
 
             const rttMs = Math.max(0, Math.round(performance.now() - pulseStart));
-            const stats = latencyTracker.record(rttMs, true, urlCheck.url);
+            const stats = latencyTracker.record(rttMs, true, activeUrl.split('?')[0]);
 
             applyOfflineUIState(true);
             if (aodElements.pingValue) aodElements.pingValue.textContent = String(rttMs);
@@ -620,7 +658,7 @@
             }
             setTerminalStatus('HTTP_RTT // ' + rttMs + 'MS (AVG ' + stats.avgMs + 'MS)');
             triggerPacketPulse();
-            return { ok: true, rttMs: rttMs, stats: stats };
+            return { ok: true, rttMs: rttMs, stats: stats, endpoint: activeUrl.split('?')[0] };
         } catch (networkError) {
             if (timeoutId) window.clearTimeout(timeoutId);
             const stats = latencyTracker.record(null, false, urlCheck.url);
@@ -642,6 +680,7 @@
     const setTelemetryEndpoint = function(rawUrl) {
         if (!rawUrl || rawUrl === 'reset' || rawUrl === 'default') {
             telemetryConfig = Core.normalizeTelemetryConfig(null);
+            resolvedStaticProbe = false;
             latencyTracker.reset();
             persistSettingsToAllStores();
             return { ok: true, endpoint: telemetryConfig.endpoint };
@@ -1098,18 +1137,25 @@
     };
 
     /**
-     * Local Packet Engine (Create, Read, Search/Filter, Update, Delete w/ Confirmation, Export, Import)
+     * Local Packet Engine (Create, Read, Search/Filter, Update w/ Status History, Archive, Delete w/ Confirmation, Export, Import)
      */
     const updatePacketRecordStatus = function(packetId, nextStatus, extraFields) {
         let updated = null;
         const nextList = runtimeState.packets.map(function(pkt) {
             if (pkt.id !== packetId) return pkt;
-            updated = Object.assign({}, pkt, { status: nextStatus }, extraFields || {});
+            updated = Core.appendPacketStatusHistory(pkt, nextStatus, extraFields);
             return updated;
         });
         if (!updated) return { ok: false, packet: null };
         const res = persistPacketsToAllStores(nextList);
         return { ok: res.ok, packet: updated, error: res.error };
+    };
+
+    const setPacketArchived = function(idOrShortId, archived) {
+        const res = Core.setPacketArchivedInList(runtimeState.packets, idOrShortId, archived);
+        if (!res.ok) return res;
+        const saveRes = persistPacketsToAllStores(res.packets);
+        return Object.assign({}, res, { saved: saveRes.ok });
     };
 
     const buildSnapshotPacket = function(customNote, packetType) {
@@ -1161,12 +1207,14 @@
             try {
                 const txResult = await remoteTransportHandler(saved.packet);
                 if (txResult && txResult.ok) {
-                    const updated = updatePacketRecordStatus(saved.packet.id, 'TRANSMITTED', {
-                        transmittedAt: new Date().toISOString()
-                    });
-                    setTerminalStatus('TRANSMITTED // ' + shortId);
-                    appendConsoleLine('TRANSMITTED -> ' + saved.packet.id + ' (' + saved.packet.note + ')');
-                    showToast('TRANSMITTED: ' + shortId);
+                    const nextStatus = txResult.acknowledged ? 'ACKNOWLEDGED' : 'TRANSMITTED';
+                    const extra = txResult.acknowledged
+                        ? { transmittedAt: new Date().toISOString(), acknowledgedAt: new Date().toISOString() }
+                        : { transmittedAt: new Date().toISOString() };
+                    const updated = updatePacketRecordStatus(saved.packet.id, nextStatus, extra);
+                    setTerminalStatus(nextStatus + ' // ' + shortId);
+                    appendConsoleLine(nextStatus + ' -> ' + saved.packet.id + ' (' + saved.packet.note + ')');
+                    showToast(nextStatus + ': ' + shortId);
                     return Object.assign({}, saved, { packet: updated.packet || saved.packet });
                 }
             } catch (txErr) {
@@ -1174,39 +1222,51 @@
             }
         }
 
-        setTerminalStatus('SAVED_LOCAL // NOT_TRANSMITTED (' + shortId + ')');
+        setTerminalStatus('STORED_LOCALLY // ' + shortId);
         appendConsoleLine(
-            'SAVED LOCAL PACKET -> ' + saved.packet.id + ' [' + saved.packet.type + ' | ' + saved.packet.status + ' // NO REMOTE ENDPOINT]' +
+            'SAVED LOCAL PACKET -> ' + saved.packet.id + ' [' + saved.packet.type + ' | ' + saved.packet.status + ']' +
             (customNote ? ' — ' + saved.packet.note : '')
         );
 
-        if (navigator.share && !customNote) {
+        const shareData = {
+            title: 'Autai-_- Zen Snapshot',
+            text: 'ZEN AOD ' + saved.packet.time + ' (' + saved.packet.date + ') [' + saved.packet.id + ']'
+        };
+        const canShareNow = navigator.share && (!navigator.canShare || navigator.canShare(shareData));
+        if (canShareNow && !customNote) {
             try {
-                await navigator.share({
-                    title: 'Autai-_- Zen Snapshot',
-                    text: 'ZEN AOD ' + saved.packet.time + ' (' + saved.packet.date + ') [' + saved.packet.id + ']'
-                });
-                updatePacketRecordStatus(saved.packet.id, 'SHARED');
-                setTerminalStatus('SHARED_LOCAL // ' + shortId);
+                await navigator.share(shareData);
+                const updatedShare = updatePacketRecordStatus(saved.packet.id, 'SHARED');
+                setTerminalStatus('SHARED // ' + shortId);
                 showToast('SHARED & SAVED: ' + shortId);
-                return saved;
+                return Object.assign({}, saved, { packet: updatedShare.packet || saved.packet });
             } catch (shareErr) {}
         }
 
-        showToast('SAVED LOCALLY: ' + shortId + ' (' + saved.total + ')');
+        showToast('STORED LOCALLY: ' + shortId + ' (' + saved.total + ')');
         return saved;
     };
 
     /**
-     * Full Backup Export & Validated Restore Preview (Local Phase E)
+     * Scoped Backup Export & Validated Restore Preview (full, settings, packets, palette, logs)
      */
-    const exportFullBackup = async function() {
+    const exportFullBackup = async function(scopeOverride) {
+        const rawScope = typeof scopeOverride === 'string'
+            ? scopeOverride
+            : (aodElements.backupScopeSelect ? aodElements.backupScopeSelect.value : 'full');
+        const scope = Core.BACKUP_SCOPES.includes(String(rawScope || 'full').toLowerCase())
+            ? String(rawScope || 'full').toLowerCase()
+            : 'full';
+
         const backupObj = Core.createBackupPayload({
+            scope: scope,
             nightMode: runtimeState.nightMode,
             glowColor: runtimeState.glowColor,
             glowBtnColor: runtimeState.glowBtnColor,
             glowPalette: runtimeState.glowPalette,
             font: runtimeState.font,
+            reducedMotion: runtimeState.reducedMotion,
+            wakeLockEnabled: runtimeState.wakeLockEnabled,
             telemetryConfig: telemetryConfig,
             tempConfig: temperatureProvider.getConfig(),
             packets: runtimeState.packets,
@@ -1214,12 +1274,15 @@
             sourceProtocol: window.location.protocol
         });
 
+        const filename = scope === 'full'
+            ? 'autai-zen-backup.json'
+            : 'autai-zen-backup-' + scope + '.json';
         const jsonStr = JSON.stringify(backupObj, null, 2);
         const saveRes = await saveTextFileWithFallback(
-            'autai-zen-backup.json',
+            filename,
             jsonStr,
             'application/json',
-            'Autai Zen Backup'
+            'Autai Zen Backup (' + scope + ')'
         );
 
         if (!saveRes.ok) {
@@ -1233,11 +1296,21 @@
         runtimeState.lastBackupAt = backupObj.exportedAt;
         storageManager.writeJson(STORAGE_KEYS.LAST_BACKUP_AT, runtimeState.lastBackupAt);
         idbManager.saveMeta({ lastBackupAt: runtimeState.lastBackupAt }).catch(function() {});
+        idbManager.recordBackupMetadata({
+            scope: scope,
+            filename: filename,
+            method: saveRes.method,
+            meta: backupObj.meta
+        }).catch(function() {});
 
-        appendConsoleLine('FULL BACKUP SAVED (' + backupObj.packets.length + ' PKTS, ' + backupObj.settings.glowPalette.length + ' COLORS) VIA ' + saveRes.method.toUpperCase() + '.');
-        setTerminalStatus('BACKUP_SAVED // ' + backupObj.packets.length + ' PKTS');
-        showToast('BACKUP SAVED');
-        return Object.assign({ ok: true, backup: backupObj }, saveRes);
+        appendConsoleLine(
+            scope.toUpperCase() + ' BACKUP SAVED (' + filename + ' | ' +
+            backupObj.meta.totalPackets + ' PKTS, ' +
+            backupObj.meta.totalPaletteColors + ' COLORS) VIA ' + saveRes.method.toUpperCase() + '.'
+        );
+        setTerminalStatus('BACKUP_' + scope.toUpperCase() + ' // SAVED');
+        showToast(scope.toUpperCase() + ' BACKUP SAVED');
+        return Object.assign({ ok: true, scope: scope, filename: filename, backup: backupObj }, saveRes);
     };
 
     const openRestorePreviewFromText = function(rawJsonText) {
@@ -1262,8 +1335,8 @@
             aodElements.restoreOptSettings.checked = p.hasSettings;
         }
         if (aodElements.restoreOptPalette) {
-            aodElements.restoreOptPalette.disabled = !p.hasSettings;
-            aodElements.restoreOptPalette.checked = p.hasSettings;
+            aodElements.restoreOptPalette.disabled = !p.hasPalette;
+            aodElements.restoreOptPalette.checked = p.hasPalette;
         }
         if (aodElements.restoreOptPackets) {
             aodElements.restoreOptPackets.disabled = p.packetCount === 0;
@@ -1271,7 +1344,7 @@
         }
         if (aodElements.restoreOptLogs) {
             aodElements.restoreOptLogs.disabled = p.logCount === 0;
-            aodElements.restoreOptLogs.checked = false;
+            aodElements.restoreOptLogs.checked = p.logCount > 0 && p.scope === 'logs';
         }
         if (aodElements.restoreReplaceCheck) {
             aodElements.restoreReplaceCheck.checked = false;
@@ -1309,6 +1382,8 @@
                 glowBtnColor: runtimeState.glowBtnColor,
                 glowPalette: runtimeState.glowPalette,
                 font: runtimeState.font,
+                reducedMotion: runtimeState.reducedMotion,
+                wakeLockEnabled: runtimeState.wakeLockEnabled,
                 telemetryConfig: telemetryConfig,
                 tempConfig: temperatureProvider.getConfig()
             },
@@ -1322,6 +1397,7 @@
         runtimeState.glowPalette = applied.state.glowPalette;
         if (selection.settings) {
             telemetryConfig = Core.normalizeTelemetryConfig(applied.state.telemetryConfig);
+            resolvedStaticProbe = false;
             const nextTemp = applied.state.tempConfig;
             if (nextTemp && nextTemp.mode === 'manual') {
                 temperatureProvider.setManualReading(nextTemp.value, nextTemp.unit);
@@ -1330,6 +1406,8 @@
             }
             renderTemperatureDisplay();
             applyFontPreference(applied.state.font, true);
+            applyReducedMotionPreference(applied.state.reducedMotion || 'auto', true);
+            applyWakeLockState(Boolean(applied.state.wakeLockEnabled), true);
             applyGlowColor(applied.state.glowColor, applied.state.nightMode, true);
             if (applied.state.glowBtnColor) {
                 applyColorToGlowButton(applied.state.glowBtnColor, true);
@@ -1358,8 +1436,136 @@
     };
 
     /**
-     * Local Diagnostics Subsystem (Local Phase I)
+     * Local Diagnostics Subsystem + Display / Wake Lock & Reduced Motion Controls
      */
+    const updateWakeLockUI = function(badgeLabel) {
+        const supported = Boolean(navigator.wakeLock && typeof navigator.wakeLock.request === 'function');
+        if (aodElements.wakeLockToggleBtn) {
+            if (!supported) {
+                aodElements.wakeLockToggleBtn.textContent = 'WAKE LOCK: N/A';
+                aodElements.wakeLockToggleBtn.disabled = true;
+            } else {
+                aodElements.wakeLockToggleBtn.disabled = false;
+                aodElements.wakeLockToggleBtn.textContent = runtimeState.wakeLockEnabled ? 'WAKE LOCK: ON' : 'WAKE LOCK: OFF';
+            }
+        }
+        if (aodElements.wakeLockBadge) {
+            aodElements.wakeLockBadge.textContent = badgeLabel ||
+                (!supported ? 'UNSUPPORTED' : (wakeLockSentinel ? 'ACTIVE' : (runtimeState.wakeLockEnabled ? 'REQUESTED' : 'SLEEP POLICY')));
+        }
+        if (aodElements.wakeLockHint) {
+            aodElements.wakeLockHint.textContent = !supported
+                ? 'Screen Wake Lock API is not exposed in this browser context. iPadOS Auto-Lock controls screen sleep.'
+                : (wakeLockSentinel
+                    ? 'Screen Wake Lock is active while Zen AOD stays visible in foreground. iPadOS Lock Screen and Low Power Mode policies can still override.'
+                    : 'Screen Wake Lock only requests keeping the screen awake while Zen AOD is in the foreground; iPadOS system Auto-Lock, Lock Screen, and Low Power Mode policies still apply.');
+        }
+    };
+
+    const releaseWakeLock = async function() {
+        if (!wakeLockSentinel) return;
+        const sentinel = wakeLockSentinel;
+        wakeLockSentinel = null;
+        try {
+            if (typeof sentinel.release === 'function') {
+                await sentinel.release();
+            }
+        } catch (err) {}
+        updateWakeLockUI(runtimeState.wakeLockEnabled ? 'PAUSED' : 'OFF');
+    };
+
+    const requestWakeLock = async function() {
+        if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') {
+            updateWakeLockUI('UNSUPPORTED');
+            return { ok: false, unsupported: true, active: false };
+        }
+        if (document.hidden) {
+            updateWakeLockUI('PAUSED');
+            return { ok: false, hidden: true, active: false };
+        }
+        try {
+            if (wakeLockSentinel) {
+                updateWakeLockUI('ACTIVE');
+                return { ok: true, active: true };
+            }
+            const sentinel = await navigator.wakeLock.request('screen');
+            wakeLockSentinel = sentinel;
+            if (sentinel && typeof sentinel.addEventListener === 'function') {
+                sentinel.addEventListener('release', function() {
+                    if (wakeLockSentinel === sentinel) {
+                        wakeLockSentinel = null;
+                        updateWakeLockUI(runtimeState.wakeLockEnabled ? 'RELEASED' : 'OFF');
+                    }
+                });
+            }
+            updateWakeLockUI('ACTIVE');
+            return { ok: true, active: true };
+        } catch (err) {
+            wakeLockSentinel = null;
+            updateWakeLockUI('SLEEP POLICY');
+            return { ok: false, error: err && err.name ? err.name : 'WAKE_LOCK_BLOCKED', active: false };
+        }
+    };
+
+    const applyWakeLockState = async function(enabled, silent) {
+        runtimeState.wakeLockEnabled = Boolean(enabled);
+        persistSettingsToAllStores();
+
+        let statusRes;
+        if (runtimeState.wakeLockEnabled) {
+            statusRes = await requestWakeLock();
+        } else {
+            await releaseWakeLock();
+            statusRes = { ok: true, active: false };
+        }
+
+        if (!silent) {
+            const label = statusRes && statusRes.unsupported
+                ? 'WAKE LOCK UNSUPPORTED'
+                : (runtimeState.wakeLockEnabled
+                    ? (statusRes.active ? 'WAKE LOCK: ACTIVE' : 'WAKE LOCK: BLOCKED BY OS')
+                    : 'WAKE LOCK: OFF');
+            showToast(label);
+            setTerminalStatus(label);
+            appendConsoleLine('SYSTEM: ' + label);
+        }
+        return statusRes;
+    };
+
+    const toggleWakeLock = function() {
+        return applyWakeLockState(!runtimeState.wakeLockEnabled, false);
+    };
+
+    const applyReducedMotionPreference = function(mode, silent) {
+        const cleanMode = Core.VALID_MOTION_MODES.includes(String(mode || '').toLowerCase())
+            ? String(mode || '').toLowerCase()
+            : 'auto';
+        runtimeState.reducedMotion = cleanMode;
+        const effectiveReduced = prefersReducedMotion();
+        if (aodElements.body) {
+            aodElements.body.classList.toggle('reduced-motion', effectiveReduced);
+        }
+        if (aodElements.reducedMotionBtn) {
+            aodElements.reducedMotionBtn.textContent = 'MOTION: ' + cleanMode.toUpperCase();
+        }
+        persistSettingsToAllStores();
+
+        if (!silent) {
+            const msg = 'MOTION_MODE // ' + cleanMode.toUpperCase();
+            setTerminalStatus(msg);
+            showToast('MOTION: ' + cleanMode.toUpperCase());
+            appendConsoleLine('SYSTEM: ' + msg);
+        }
+        return cleanMode;
+    };
+
+    const cycleReducedMotion = function() {
+        const order = Core.VALID_MOTION_MODES;
+        const idx = order.indexOf(runtimeState.reducedMotion);
+        const next = order[(idx + 1) % order.length];
+        return applyReducedMotionPreference(next, false);
+    };
+
     const collectLocalDiagnostics = async function() {
         const swSupported = 'serviceWorker' in navigator;
         const swReg = swSupported && navigator.serviceWorker.getRegistration
@@ -1380,7 +1586,10 @@
         }
 
         const pendingLocalPackets = runtimeState.packets.filter(function(p) {
-            return p.status === 'LOCAL_ONLY';
+            return p.status === 'LOCAL_ONLY' || p.status === 'STORED_LOCALLY' || p.status === 'CREATED';
+        }).length;
+        const archivedPackets = runtimeState.packets.filter(function(p) {
+            return Boolean(p.archived);
         }).length;
 
         const isFile = window.location.protocol === 'file:';
@@ -1390,28 +1599,61 @@
                 ? 'HEALTHY_LOCAL_READY'
                 : 'DEGRADED_STORAGE';
 
-        return {
+        const diag = {
             appVersion: Core.APP_VERSION,
             platform: navigator.platform || 'UNKNOWN',
             online: Boolean(navigator.onLine),
             protocol: window.location.protocol,
             standaloneMode: isStandaloneMode(),
+            layoutMode: aodElements.body ? aodElements.body.getAttribute('data-layout') : 'wide',
             indexedDbAvailable: idbManager.isAvailable(),
             dbName: Core.IDB_NAME,
             dbVersion: Core.IDB_VERSION,
+            idbStores: idbManager.getStoreNames(),
             localStorageAvailable: storageManager.isAvailable(),
             schemaVersion: Core.SCHEMA_VERSION,
             cacheAvailable: typeof caches !== 'undefined',
             cacheStatus: cacheDiag ? (cacheDiag.cacheName + ' (' + cacheDiag.essentialCached + '/' + cacheDiag.essentialTotal + ')') : (isFile ? 'N/A (file://)' : 'UNAVAILABLE_OR_SYNCING'),
             serviceWorkerStatus: !swSupported ? 'UNSUPPORTED' : (navigator.serviceWorker.controller ? 'ACTIVE' : (swReg ? 'REGISTERED' : 'NOT_ACTIVE')),
+            wakeLockSupported: Boolean(navigator.wakeLock && typeof navigator.wakeLock.request === 'function'),
+            wakeLockEnabled: runtimeState.wakeLockEnabled,
+            wakeLockActive: Boolean(wakeLockSentinel),
+            reducedMotion: runtimeState.reducedMotion,
             storageEstimate: storageEstimate,
             fontsBundled: 'Nevera-Regular.otf + Alexana.woff',
             totalPackets: runtimeState.packets.length,
             pendingLocalPackets: pendingLocalPackets,
+            archivedPackets: archivedPackets,
             lastBackupAt: runtimeState.lastBackupAt || 'NEVER',
             lastInitializedAt: runtimeState.lastInitializedAt || 'UNKNOWN',
             runtimeStatus: runtimeStatus
         };
+
+        idbManager.recordDiagnosticSnapshot(diag).catch(function() {});
+        return diag;
+    };
+
+    const exportDiagnosticsJson = async function() {
+        const diag = await collectLocalDiagnostics();
+        const payload = JSON.stringify({
+            schema: 'autai-zen-diagnostics',
+            exportedAt: new Date().toISOString(),
+            diagnostics: diag
+        }, null, 2);
+
+        const saveRes = await saveTextFileWithFallback(
+            'autai-zen-diagnostics.json',
+            payload,
+            'application/json',
+            'Autai Zen Diagnostics'
+        );
+
+        if (saveRes.ok) {
+            appendConsoleLine('EXPORTED DIAGNOSTICS JSON VIA ' + saveRes.method.toUpperCase() + '.');
+            setTerminalStatus('DIAGNOSTICS_EXPORTED');
+            showToast('DIAGNOSTICS EXPORTED');
+        }
+        return Object.assign({ ok: saveRes.ok, diagnostics: diag }, saveRes);
     };
 
     const renderDiagnosticsModal = async function() {
@@ -1423,17 +1665,20 @@
         const rows = [
             ['APP VERSION', diag.appVersion],
             ['RUNTIME STATUS', diag.runtimeStatus],
-            ['PROTOCOL / MODE', diag.protocol + (diag.standaloneMode ? ' (APP)' : '')],
+            ['PROTOCOL / MODE', diag.protocol + (diag.standaloneMode ? ' (STANDALONE PWA)' : '')],
+            ['LAYOUT', diag.layoutMode || 'wide'],
             ['NETWORK', diag.online ? 'ONLINE' : 'OFFLINE'],
-            ['INDEXEDDB', diag.indexedDbAvailable ? (diag.dbName + ' v' + diag.dbVersion) : 'UNAVAILABLE'],
+            ['INDEXEDDB', diag.indexedDbAvailable ? (diag.dbName + ' v' + diag.dbVersion + ' (' + diag.idbStores.length + ' stores)') : 'UNAVAILABLE'],
             ['LOCALSTORAGE', diag.localStorageAvailable ? ('READY (SCHEMA v' + diag.schemaVersion + ')') : 'UNAVAILABLE'],
             ['SERVICE WORKER', diag.serviceWorkerStatus],
             ['CACHE STORAGE', diag.cacheStatus],
+            ['WAKE LOCK', !diag.wakeLockSupported ? 'UNSUPPORTED' : (diag.wakeLockActive ? 'ACTIVE' : (diag.wakeLockEnabled ? 'ENABLED (PAUSED)' : 'OFF'))],
+            ['REDUCED MOTION', String(diag.reducedMotion || 'auto').toUpperCase()],
             ['STORAGE QUOTA', diag.storageEstimate.supported && diag.storageEstimate.quotaBytes
                 ? (Math.round(diag.storageEstimate.usageBytes / 1024) + ' KB / ' + Math.round(diag.storageEstimate.quotaBytes / (1024 * 1024)) + ' MB')
                 : 'UNSUPPORTED'],
             ['LOCAL FONTS', diag.fontsBundled],
-            ['PACKETS (TOTAL / LOCAL_ONLY)', diag.totalPackets + ' / ' + diag.pendingLocalPackets],
+            ['PACKETS (TOTAL / LOCAL / ARCHIVED)', diag.totalPackets + ' / ' + diag.pendingLocalPackets + ' / ' + diag.archivedPackets],
             ['LAST BACKUP', diag.lastBackupAt],
             ['LAST INITIALIZED', diag.lastInitializedAt]
         ];
@@ -1517,9 +1762,11 @@
         const exportedAt = new Date().toISOString();
         const packets = runtimeState.packets.map(function(pkt) {
             const prevExport = pkt.exportInfo || { exportCount: 0, lastExportedAt: null };
-            return Object.assign({}, pkt, {
-                status: pkt.status === 'LOCAL_ONLY' ? 'EXPORTED' : pkt.status,
-                exportedAt: exportedAt,
+            const shouldMarkExported = pkt.status === 'LOCAL_ONLY' || pkt.status === 'STORED_LOCALLY' || pkt.status === 'CREATED';
+            const base = shouldMarkExported
+                ? Core.appendPacketStatusHistory(pkt, 'EXPORTED', { exportedAt: exportedAt })
+                : Object.assign({}, pkt, { exportedAt: exportedAt });
+            return Object.assign({}, base, {
                 exportInfo: {
                     exportCount: prevExport.exportCount + 1,
                     lastExportedAt: exportedAt
@@ -1629,7 +1876,7 @@
 
         switch (cmd) {
             case 'help':
-                appendConsoleLine('COMMANDS: help, status, clock, time, date, glow, font, send, note, packets, logs, export, import, backup, restore, storage, cache, offline, diagnostics, version, save, ping, temp, clear, reload');
+                appendConsoleLine('COMMANDS: help, status, clock, time, date, glow, font, motion, wakelock, send, note, packets, logs, export, import, backup, restore, storage, cache, offline, diagnostics, version, save, ping, temp, clear, reload');
                 break;
             case 'clock':
             case 'time': {
@@ -1653,9 +1900,36 @@
                     ' | TEMP: ' + tempInfo.display +
                     ' | MODE: ' + (runtimeState.nightMode ? currentGlowHex : 'ZEN') +
                     ' | FONT: ' + runtimeState.font.toUpperCase() +
-                    ' | IDB: ' + (idbManager.isAvailable() ? 'READY' : 'FALLBACK') +
+                    ' | IDB: ' + (idbManager.isAvailable() ? 'READY v' + Core.IDB_VERSION : 'FALLBACK') +
                     ' | PACKETS: ' + runtimeState.packets.length
                 );
+                break;
+            }
+            case 'motion': {
+                const sub = (arg || '').trim().toLowerCase();
+                if (!sub) {
+                    cycleReducedMotion();
+                } else if (Core.VALID_MOTION_MODES.includes(sub)) {
+                    applyReducedMotionPreference(sub, false);
+                } else {
+                    appendConsoleLine('USAGE: motion [auto|reduce|full]');
+                }
+                break;
+            }
+            case 'wakelock': {
+                const sub = (arg || '').trim().toLowerCase();
+                if (!sub || sub === 'toggle') {
+                    toggleWakeLock();
+                } else if (sub === 'on') {
+                    applyWakeLockState(true, false);
+                } else if (sub === 'off') {
+                    applyWakeLockState(false, false);
+                } else if (sub === 'status') {
+                    const sup = Boolean(navigator.wakeLock && typeof navigator.wakeLock.request === 'function');
+                    appendConsoleLine('WAKE LOCK: SUPPORTED=' + sup + ' | ENABLED=' + runtimeState.wakeLockEnabled + ' | ACTIVE=' + Boolean(wakeLockSentinel));
+                } else {
+                    appendConsoleLine('USAGE: wakelock [on|off|status]');
+                }
                 break;
             }
             case 'glow': {
@@ -1716,9 +1990,9 @@
                 const subParts = (arg || '').trim().split(/\s+/).filter(Boolean);
                 const subCmd = subParts[0] ? subParts[0].toLowerCase() : 'list';
                 if (subCmd === 'list') {
-                    appendConsoleLine('LOCAL PACKETS: ' + runtimeState.packets.length + ' TOTAL (USE: packets search <q> | filter <status> | delete <id> confirm)');
-                    runtimeState.packets.slice(-6).forEach(function(p) {
-                        appendConsoleLine(Core.formatPacketShortId(p.id) + ' [' + p.type + ' | ' + p.status + ' | ' + p.time + '] ' + p.note);
+                    appendConsoleLine('LOCAL PACKETS: ' + runtimeState.packets.length + ' TOTAL (USE: packets search <q> | filter <status|ARCHIVED> | archive <id> | delete <id> confirm)');
+                    Core.queryPackets(runtimeState.packets, { includeArchived: true }).slice(-6).forEach(function(p) {
+                        appendConsoleLine(Core.formatPacketShortId(p.id) + ' [' + p.type + ' | ' + p.status + (p.archived ? ' | ARCHIVED' : '') + ' | ' + p.time + '] ' + p.note);
                     });
                 } else if (subCmd === 'search') {
                     const term = subParts.slice(1).join(' ');
@@ -1726,15 +2000,15 @@
                         appendConsoleLine('USAGE: packets search <keyword>');
                         break;
                     }
-                    const matches = Core.queryPackets(runtimeState.packets, { search: term });
+                    const matches = Core.queryPackets(runtimeState.packets, { search: term, includeArchived: true });
                     appendConsoleLine('FOUND ' + matches.length + ' PACKETS MATCHING "' + term + '":');
                     matches.slice(-8).forEach(function(p) {
-                        appendConsoleLine(Core.formatPacketShortId(p.id) + ' [' + p.type + ' | ' + p.status + '] ' + p.note);
+                        appendConsoleLine(Core.formatPacketShortId(p.id) + ' [' + p.type + ' | ' + p.status + (p.archived ? ' | ARCHIVED' : '') + '] ' + p.note);
                     });
                 } else if (subCmd === 'filter') {
                     const statusVal = subParts[1] ? subParts[1].toUpperCase() : '';
-                    if (!Core.PACKET_STATUSES.includes(statusVal)) {
-                        appendConsoleLine('USAGE: packets filter [' + Core.PACKET_STATUSES.join('|') + ']');
+                    if (statusVal !== 'ARCHIVED' && !Core.PACKET_STATUSES.includes(statusVal)) {
+                        appendConsoleLine('USAGE: packets filter [' + Core.PACKET_STATUSES.concat(['ARCHIVED']).join('|') + ']');
                         break;
                     }
                     const matches = Core.queryPackets(runtimeState.packets, { status: statusVal });
@@ -1742,6 +2016,18 @@
                     matches.slice(-8).forEach(function(p) {
                         appendConsoleLine(Core.formatPacketShortId(p.id) + ' [' + p.time + '] ' + p.note);
                     });
+                } else if (subCmd === 'archive' || subCmd === 'unarchive') {
+                    const targetId = subParts[1];
+                    if (!targetId) {
+                        appendConsoleLine('USAGE: packets ' + subCmd + ' <id>');
+                        break;
+                    }
+                    const archRes = setPacketArchived(targetId, subCmd === 'archive');
+                    if (!archRes.ok) {
+                        appendConsoleLine('PACKET NOT FOUND: ' + targetId);
+                    } else {
+                        appendConsoleLine((subCmd === 'archive' ? 'ARCHIVED ' : 'UNARCHIVED ') + Core.formatPacketShortId(archRes.packet.id));
+                    }
                 } else if (subCmd === 'delete') {
                     const targetId = subParts[1];
                     const confirmed = subParts[2] && subParts[2].toLowerCase() === 'confirm';
@@ -1761,7 +2047,7 @@
                         appendConsoleLine('DELETED PACKET ' + Core.formatPacketShortId(delRes.removed.id));
                     }
                 } else {
-                    appendConsoleLine('USAGE: packets [list|search <term>|filter <status>|delete <id> confirm]');
+                    appendConsoleLine('USAGE: packets [list|search <term>|filter <status|ARCHIVED>|archive <id>|unarchive <id>|delete <id> confirm]');
                 }
                 break;
             }
@@ -1788,9 +2074,15 @@
                     appendConsoleLine('IMPORT PICKER UNAVAILABLE.');
                 }
                 break;
-            case 'backup':
-                exportFullBackup();
+            case 'backup': {
+                const scopeArg = (arg || '').trim().toLowerCase();
+                if (scopeArg && !Core.BACKUP_SCOPES.includes(scopeArg)) {
+                    appendConsoleLine('USAGE: backup [' + Core.BACKUP_SCOPES.join('|') + ']');
+                } else {
+                    exportFullBackup(scopeArg || undefined);
+                }
                 break;
+            }
             case 'restore':
                 if (aodElements.backupImportInput) {
                     aodElements.backupImportInput.click();
@@ -1801,7 +2093,7 @@
                 break;
             case 'storage':
                 appendConsoleLine(
-                    'STORAGE -> IDB: ' + (idbManager.isAvailable() ? Core.IDB_NAME + ' v' + Core.IDB_VERSION : 'UNAVAILABLE') +
+                    'STORAGE -> IDB: ' + (idbManager.isAvailable() ? Core.IDB_NAME + ' v' + Core.IDB_VERSION + ' (' + idbManager.getStoreNames().length + ' stores)' : 'UNAVAILABLE') +
                     ' | LOCALSTORAGE: ' + (storageManager.isAvailable() ? 'READY v' + Core.SCHEMA_VERSION : 'UNAVAILABLE') +
                     ' | PACKETS: ' + runtimeState.packets.length +
                     ' | LOGS: ' + runtimeState.consoleHistory.length +
@@ -1826,15 +2118,19 @@
                 );
                 break;
             case 'diagnostics':
-                collectLocalDiagnostics().then(function(d) {
-                    appendConsoleLine(
-                        'DIAGNOSTICS [' + d.runtimeStatus + '] v' + d.appVersion +
-                        ' | IDB=' + d.indexedDbAvailable +
-                        ' | LS=' + d.localStorageAvailable +
-                        ' | SW=' + d.serviceWorkerStatus +
-                        ' | PKTS=' + d.totalPackets + ' (' + d.pendingLocalPackets + ' LOCAL)'
-                    );
-                });
+                if ((arg || '').trim().toLowerCase() === 'export') {
+                    exportDiagnosticsJson();
+                } else {
+                    collectLocalDiagnostics().then(function(d) {
+                        appendConsoleLine(
+                            'DIAGNOSTICS [' + d.runtimeStatus + '] v' + d.appVersion +
+                            ' | IDB=' + d.indexedDbAvailable + ' v' + d.dbVersion +
+                            ' | LS=' + d.localStorageAvailable +
+                            ' | SW=' + d.serviceWorkerStatus +
+                            ' | PKTS=' + d.totalPackets + ' (' + d.pendingLocalPackets + ' LOCAL)'
+                        );
+                    });
+                }
                 break;
             case 'save':
                 downloadStandaloneWebsite();
@@ -2186,7 +2482,7 @@
             });
         }
         if (aodElements.closeCmdBtn) aodElements.closeCmdBtn.addEventListener('click', function() { toggleTerminalDrawer(false); });
-        if (aodElements.backupNowBtn) aodElements.backupNowBtn.addEventListener('click', exportFullBackup);
+        if (aodElements.backupNowBtn) aodElements.backupNowBtn.addEventListener('click', function() { exportFullBackup(); });
         if (aodElements.openDiagBtn) aodElements.openDiagBtn.addEventListener('click', openDiagnosticsModal);
         if (aodElements.clearPacketsBtn) aodElements.clearPacketsBtn.addEventListener('click', handleClearPacketsButtonClick);
 
@@ -2225,6 +2521,7 @@
                 if (ev.target === aodElements.diagnosticsModal) closeDiagnosticsModal();
             });
         }
+        if (aodElements.exportDiagnosticsBtn) aodElements.exportDiagnosticsBtn.addEventListener('click', exportDiagnosticsJson);
         if (aodElements.refreshDiagnosticsBtn) aodElements.refreshDiagnosticsBtn.addEventListener('click', renderDiagnosticsModal);
         if (aodElements.closeDiagnosticsBtn) aodElements.closeDiagnosticsBtn.addEventListener('click', closeDiagnosticsModal);
 
@@ -2248,6 +2545,8 @@
         if (aodElements.closeAddDeviceBtn) aodElements.closeAddDeviceBtn.addEventListener('click', closeAddDeviceModal);
         if (aodElements.installAppBtn) aodElements.installAppBtn.addEventListener('click', installAsApp);
         if (aodElements.saveWebsiteBtn) aodElements.saveWebsiteBtn.addEventListener('click', downloadStandaloneWebsite);
+        if (aodElements.wakeLockToggleBtn) aodElements.wakeLockToggleBtn.addEventListener('click', toggleWakeLock);
+        if (aodElements.reducedMotionBtn) aodElements.reducedMotionBtn.addEventListener('click', cycleReducedMotion);
 
         if (aodElements.glowModal) {
             aodElements.glowModal.addEventListener('click', function(ev) {
@@ -2271,6 +2570,7 @@
                 if (aodElements.body) aodElements.body.classList.add('is-hidden');
                 stopAodClock();
                 stopNetworkPolling();
+                releaseWakeLock();
             } else {
                 if (aodElements.body) aodElements.body.classList.remove('is-hidden');
                 renderClockTick(new Date());
@@ -2278,6 +2578,9 @@
                 updateResponsiveLayout();
                 runSmartMatchingPulse();
                 startNetworkPolling();
+                if (runtimeState.wakeLockEnabled) {
+                    requestWakeLock();
+                }
             }
         });
 
@@ -2320,6 +2623,7 @@
     const cleanupAodRuntime = function() {
         stopAodClock();
         stopNetworkPolling();
+        releaseWakeLock();
         if (toastTimer) window.clearTimeout(toastTimer);
         if (clearPacketsTimerId) window.clearTimeout(clearPacketsTimerId);
         if (resizeRafId !== null) window.cancelAnimationFrame(resizeRafId);
@@ -2345,6 +2649,11 @@
         setupGlowSpectrumInteractions();
 
         applyFontPreference(runtimeState.font, true);
+        applyReducedMotionPreference(runtimeState.reducedMotion, true);
+        updateWakeLockUI();
+        if (runtimeState.wakeLockEnabled && !document.hidden) {
+            requestWakeLock();
+        }
         renderTemperatureDisplay();
         updatePacketLossUI();
         setupEventListeners();
@@ -2377,6 +2686,7 @@
             if (packetsChanged) {
                 idbManager.replacePackets(runtimeState.packets).catch(function() {});
             }
+            idbManager.replacePalette(runtimeState.glowPalette).catch(function() {});
             renderGlowPalette();
             if (aodElements.cmdDrawer && !aodElements.cmdDrawer.hidden) {
                 renderConsoleHistory(runtimeState.consoleHistory);
@@ -2414,17 +2724,21 @@
         initializeAodClock: initializeAodClock,
         runSmartMatchingPulse: runSmartMatchingPulse,
         buildSnapshotPacket: buildSnapshotPacket,
+        setPacketArchived: setPacketArchived,
         handleSaturationSlide: handleSaturationSlide,
         applySelectedGlowColor: applySelectedGlowColor,
         addCurrentGlowColor: addCurrentGlowColor,
         applyColorToGlowButton: applyColorToGlowButton,
         resetGlowButtonColor: resetGlowButtonColor,
         toggleNightMode: toggleNightMode,
+        toggleWakeLock: toggleWakeLock,
+        cycleReducedMotion: cycleReducedMotion,
         importPacketsFromJson: importPacketsFromJson,
         exportFullBackup: exportFullBackup,
         openRestorePreviewFromText: openRestorePreviewFromText,
         confirmApplyBackup: confirmApplyBackup,
         collectLocalDiagnostics: collectLocalDiagnostics,
+        exportDiagnosticsJson: exportDiagnosticsJson,
         setTelemetryEndpoint: setTelemetryEndpoint,
         setTransportHandler: setTransportHandler,
         cleanupAodRuntime: cleanupAodRuntime

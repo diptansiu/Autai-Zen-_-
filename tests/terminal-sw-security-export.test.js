@@ -117,7 +117,8 @@ function createDomHarness(options = {}) {
         'spectrumStage', 'glowSpectrumCanvas', 'spectrumCursor', 'glowSatSlider',
         'glowSatReadout', 'glowPreviewSwatch', 'glowHexReadout', 'applyGlowColorBtn',
         'addGlowColorBtn', 'glowPaletteList', 'glowBtnColorDot', 'glowBtnColorReadout',
-        'applyGlowBtnColorBtn', 'resetGlowBtnColorBtn', 'toastNotice'
+        'applyGlowBtnColorBtn', 'resetGlowBtnColorBtn', 'backupScopeSelect', 'exportDiagnosticsBtn',
+        'wakeLockToggleBtn', 'reducedMotionBtn', 'wakeLockBadge', 'wakeLockHint', 'toastNotice'
     ];
     htmlIds.forEach((id) => createElement('div', id));
 
@@ -271,7 +272,7 @@ test('E1: All Nevera terminal commands validate inputs, keep confirmation on cle
     await new Promise((r) => setTimeout(r, 10));
     const savedAfterSend = JSON.parse(harness.storageMap.get('autai_zen_offline_packets'));
     assert.equal(savedAfterSend.length, 1);
-    assert.equal(savedAfterSend[0].status, 'LOCAL_ONLY');
+    assert.equal(savedAfterSend[0].status, 'STORED_LOCALLY');
 
     harness.win.runTerminalCommand('note offline telemetry check');
     await new Promise((r) => setTimeout(r, 10));
@@ -310,11 +311,11 @@ test('E1: All Nevera terminal commands validate inputs, keep confirmation on cle
 // =========================================================================
 // F. SERVICE WORKER & EXPRESS SERVER SECURITY/HTTP TESTS
 // =========================================================================
-test('F1: Service Worker v9 enforces essential assets, cleans older caches, and supports diagnostics', async () => {
+test('F1: Service Worker v10 enforces essential assets, cleans older caches, bypasses /api & ?probe=, and supports diagnostics', async () => {
     const swCode = fs.readFileSync(path.join(PUBLIC_DIR, 'sw.js'), 'utf8');
     const listeners = {};
     const cachesStore = new Map([
-        ['autai-zen-v8', new Map([['/', 'old']])]
+        ['autai-zen-v9', new Map([['/', 'old']])]
     ]);
 
     const swGlobal = {
@@ -359,8 +360,8 @@ test('F1: Service Worker v9 enforces essential assets, cleans older caches, and 
             delete: async (name) => cachesStore.delete(name),
             match: async (req) => {
                 const u = typeof req === 'string' ? req : new URL(req.url, 'https://zen.example.com').pathname;
-                const v9 = cachesStore.get('autai-zen-v9');
-                return v9 ? (v9.get(u) || null) : null;
+                const v10 = cachesStore.get('autai-zen-v10');
+                return v10 ? (v10.get(u) || null) : null;
             }
         }
     };
@@ -372,13 +373,13 @@ test('F1: Service Worker v9 enforces essential assets, cleans older caches, and 
     let installPromise;
     listeners.install({ waitUntil: (p) => { installPromise = p; } });
     await installPromise;
-    assert.ok(cachesStore.has('autai-zen-v9'));
+    assert.ok(cachesStore.has('autai-zen-v10'));
 
     // Activate removes older cache
     let activatePromise;
     listeners.activate({ waitUntil: (p) => { activatePromise = p; } });
     await activatePromise;
-    assert.equal(cachesStore.has('autai-zen-v8'), false);
+    assert.equal(cachesStore.has('autai-zen-v9'), false);
 
     // /api/health bypasses SW fetch handler
     let respondCalled = false;
@@ -387,6 +388,14 @@ test('F1: Service Worker v9 enforces essential assets, cleans older caches, and 
         respondWith: () => { respondCalled = true; }
     });
     assert.equal(respondCalled, false);
+
+    // ?probe= static RTT check bypasses SW fetch handler
+    let probeRespondCalled = false;
+    listeners.fetch({
+        request: { method: 'GET', url: 'https://zen.example.com/manifest.json?probe=12345', mode: 'same-origin' },
+        respondWith: () => { probeRespondCalled = true; }
+    });
+    assert.equal(probeRespondCalled, false);
 
     // Diagnostics message returns essential cache readiness
     let msgPromise;
@@ -397,7 +406,7 @@ test('F1: Service Worker v9 enforces essential assets, cleans older caches, and 
         waitUntil: (p) => { msgPromise = p; }
     });
     await msgPromise;
-    assert.equal(reply.cacheName, 'autai-zen-v9');
+    assert.equal(reply.cacheName, 'autai-zen-v10');
     assert.equal(reply.offlineReady, true);
 });
 

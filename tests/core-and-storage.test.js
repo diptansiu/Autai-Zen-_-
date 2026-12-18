@@ -127,7 +127,7 @@ test('B1: Legacy v1 localStorage keys migrate to v2 without losing preferences o
     assert.equal(state.font, 'alexana');
     assert.equal(state.packets.length, 1);
     assert.equal(state.packets[0].id, 'PKT-001');
-    assert.equal(state.packets[0].status, 'LOCAL_ONLY');
+    assert.equal(state.packets[0].status, 'STORED_LOCALLY');
     assert.equal(state.packets[0].note, 'LEGACY_NOTE');
     assert.equal(state.consoleHistory.length, 1);
     assert.equal(JSON.parse(legacyStorage.getItem('autai_zen_schema_version')), 2);
@@ -188,7 +188,8 @@ test('C1: Packet IDs use unique UUIDs, prevent duplicates, and enforce bounded c
             note: 'PKT_' + i,
             existingPackets: packets
         });
-        assert.equal(res.packet.status, 'LOCAL_ONLY');
+        assert.equal(res.packet.status, 'STORED_LOCALLY');
+        assert.deepEqual([...res.packet.statusHistory.map((h) => h.status)], ['CREATED', 'STORED_LOCALLY']);
         assert.ok(!seen.has(res.packet.id), 'Duplicate UUID generated');
         seen.add(res.packet.id);
         packets = res.packets;

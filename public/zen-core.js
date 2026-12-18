@@ -1,8 +1,9 @@
 /**
  * AUTAI-_- ZEN AOD: UNIVERSAL CORE ENGINE
- * Shared pure logic for IndexedDB + LocalStorage persistence, schema migrations,
- * local packet engine, backup/restore validation, clock scheduling, honest telemetry,
- * and security validation. Runs cleanly in browsers (including file://) and Node.js.
+ * Shared pure logic for IndexedDB v2 + LocalStorage persistence, schema migrations,
+ * local packet engine (with full lifecycle states & archiving), scoped backup/restore,
+ * clock scheduling, honest telemetry, and security validation.
+ * Runs cleanly in iPadOS Safari/PWA, file:// standalone HTML, and Node.js tests.
  */
 (function(root, factory) {
     const api = factory();
@@ -13,10 +14,10 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function() {
     'use strict';
 
-    const APP_VERSION = '2.0.0';
+    const APP_VERSION = '2.1.0';
     const SCHEMA_VERSION = 2;
     const IDB_NAME = 'AutaiZenDB';
-    const IDB_VERSION = 1;
+    const IDB_VERSION = 2;
     const MAX_PACKETS = 100;
     const MAX_IDB_PACKETS = 1000;
     const MAX_CONSOLE_HISTORY = 80;
@@ -25,9 +26,20 @@
     const DEFAULT_GLOW_COLOR = '#FF9F0A';
     const DEFAULT_GLOW_PALETTE = ['#FF9F0A', '#34C759', '#00F0FF', '#BF5AF2', '#FF375F'];
     const VALID_FONTS = ['nevera', 'alexana'];
-    const PACKET_STATUSES = ['LOCAL_ONLY', 'EXPORTED', 'SHARED', 'TRANSMITTED'];
+    const VALID_MOTION_MODES = ['auto', 'reduce', 'full'];
+    const PACKET_STATUSES = [
+        'CREATED',
+        'LOCAL_ONLY',
+        'STORED_LOCALLY',
+        'EXPORTED',
+        'SHARED',
+        'TRANSMITTED',
+        'ACKNOWLEDGED'
+    ];
     const PACKET_TYPES = ['SNAPSHOT', 'NOTE', 'COMMAND', 'SYSTEM'];
+    const BACKUP_SCOPES = ['full', 'settings', 'packets', 'palette', 'logs'];
     const DEFAULT_HEALTH_ENDPOINT = '/api/health';
+    const STATIC_HEALTH_ENDPOINT = '/manifest.json';
 
     const STORAGE_KEYS = {
         SCHEMA_VERSION: 'autai_zen_schema_version',
@@ -36,6 +48,8 @@
         GLOW_BTN_COLOR: 'autai_zen_glow_btn_color',
         GLOW_PALETTE: 'autai_zen_glow_palette',
         FONT: 'autai_zen_font',
+        REDUCED_MOTION: 'autai_zen_reduced_motion',
+        WAKE_LOCK_ENABLED: 'autai_zen_wake_lock',
         OUTBOX: 'autai_zen_offline_packets',
         CONSOLE_HISTORY: 'autai_zen_console_history',
         TELEMETRY_CONFIG: 'autai_zen_telemetry_config',
@@ -222,7 +236,7 @@
         const rawPayload = raw.payload && typeof raw.payload === 'object' ? raw.payload : {};
         const mode = (raw.mode === 'AMBER' || raw.mode === 'GLOW' || rawPayload.mode === 'AMBER') ? 'AMBER' : 'ZEN';
         const network = (raw.network === 'ONLINE' || rawPayload.network === 'ONLINE') ? 'ONLINE' : 'OFFLINE';
-        const status = PACKET_STATUSES.includes(raw.status) ? raw.status : 'LOCAL_ONLY';
+        const status = PACKET_STATUSES.includes(raw.status) ? raw.status : 'STORED_LOCALLY';
         const type = PACKET_TYPES.includes(raw.type) ? raw.type : 'SNAPSHOT';
         const time = sanitizeText(raw.time || rawPayload.time, 32) || '00:00:00 AM';
         const date = sanitizeText(raw.date || rawPayload.date, 32) || '';
@@ -245,6 +259,21 @@
             schemaVersion: SCHEMA_VERSION
         };
 
+        const rawHistory = Array.isArray(raw.statusHistory) ? raw.statusHistory : [];
+        const statusHistory = rawHistory
+            .filter(function(h) { return h && typeof h === 'object' && PACKET_STATUSES.includes(h.status); })
+            .slice(-12)
+            .map(function(h) {
+                return { status: h.status, at: sanitizeText(h.at || timestamp, 40) };
+            });
+
+        if (statusHistory.length === 0) {
+            statusHistory.push({ status: 'CREATED', at: timestamp });
+            if (status !== 'CREATED') {
+                statusHistory.push({ status: status, at: timestamp });
+            }
+        }
+
         const normalized = {
             id: id,
             timestamp: timestamp,
@@ -254,6 +283,7 @@
             mode: mode,
             network: network,
             status: status,
+            archived: Boolean(raw.archived),
             note: note,
             payload: {
                 time: time,
@@ -265,6 +295,7 @@
                 glowColor: glowColor
             },
             validation: validation,
+            statusHistory: statusHistory,
             exportInfo: {
                 exportCount: exportCount || (lastExportedAt ? 1 : 0),
                 lastExportedAt: lastExportedAt
@@ -277,7 +308,20 @@
         if (typeof raw.transmittedAt === 'string' && Number.isFinite(Date.parse(raw.transmittedAt))) {
             normalized.transmittedAt = new Date(Date.parse(raw.transmittedAt)).toISOString();
         }
+        if (typeof raw.acknowledgedAt === 'string' && Number.isFinite(Date.parse(raw.acknowledgedAt))) {
+            normalized.acknowledgedAt = new Date(Date.parse(raw.acknowledgedAt)).toISOString();
+        }
         return normalized;
+    };
+
+    const appendPacketStatusHistory = function(packet, nextStatus, extraFields) {
+        const nowIso = new Date().toISOString();
+        const history = Array.isArray(packet.statusHistory) ? packet.statusHistory.slice(-11) : [];
+        history.push({ status: nextStatus, at: nowIso });
+        return Object.assign({}, packet, {
+            status: nextStatus,
+            statusHistory: history
+        }, extraFields || {});
     };
 
     const deduplicatePackets = function(list, maxLimit) {
@@ -317,6 +361,7 @@
             id = id + '-' + Date.now().toString(36);
         }
 
+        const nowIso = opts.timestamp || new Date().toISOString();
         const noteText = sanitizeText(opts.note, 240) || 'ZEN_SNAPSHOT';
         const packetType = PACKET_TYPES.includes(opts.type)
             ? opts.type
@@ -324,14 +369,19 @@
 
         const packet = normalizePacket({
             id: id,
-            timestamp: opts.timestamp || new Date().toISOString(),
+            timestamp: nowIso,
             type: packetType,
             time: opts.time || '00:00:00 AM',
             date: opts.date || '',
             mode: opts.mode || 'ZEN',
             network: opts.network || 'OFFLINE',
-            status: 'LOCAL_ONLY',
+            status: 'STORED_LOCALLY',
+            archived: false,
             note: noteText,
+            statusHistory: [
+                { status: 'CREATED', at: nowIso },
+                { status: 'STORED_LOCALLY', at: nowIso }
+            ],
             payload: {
                 time: opts.time || '00:00:00 AM',
                 date: opts.date || '',
@@ -359,10 +409,16 @@
         const search = sanitizeText(opts.search, 100).toLowerCase();
         const statusFilter = opts.status ? String(opts.status).toUpperCase() : '';
         const typeFilter = opts.type ? String(opts.type).toUpperCase() : '';
+        const includeArchived = Boolean(opts.includeArchived);
 
         return list.filter(function(pkt) {
             if (!pkt) return false;
-            if (statusFilter && String(pkt.status).toUpperCase() !== statusFilter) return false;
+            if (statusFilter === 'ARCHIVED') {
+                if (!pkt.archived) return false;
+            } else {
+                if (!includeArchived && pkt.archived) return false;
+                if (statusFilter && String(pkt.status).toUpperCase() !== statusFilter) return false;
+            }
             if (typeFilter && String(pkt.type).toUpperCase() !== typeFilter) return false;
             if (search) {
                 const hay = [
@@ -388,6 +444,16 @@
             return p.id.toLowerCase() === needle ||
                    formatPacketShortId(p.id).toLowerCase() === needle;
         });
+    };
+
+    const setPacketArchivedInList = function(packets, idOrShortId, archived) {
+        const list = Array.isArray(packets) ? packets.slice() : [];
+        const idx = findPacketIndex(list, idOrShortId);
+        if (idx === -1) {
+            return { ok: false, error: 'PACKET_NOT_FOUND', packet: null, packets: list };
+        }
+        list[idx] = Object.assign({}, list[idx], { archived: Boolean(archived) });
+        return { ok: true, error: null, packet: list[idx], packets: list };
     };
 
     const deletePacketFromList = function(packets, idOrShortId) {
@@ -661,7 +727,7 @@
     };
 
     /**
-     * LocalStorage Synchronous Preferences & Fallback Manager
+     * LocalStorage Small Preferences & Fallback Cache
      */
     const createStorageManager = function(storageLike) {
         let storageAvailable = true;
@@ -742,6 +808,12 @@
             if (fontRes.corrupted) warnings.push('REPAIRED_FONT_PREF');
             const font = VALID_FONTS.includes(fontRes.value) ? fontRes.value : 'nevera';
 
+            const motionRes = readJson(STORAGE_KEYS.REDUCED_MOTION, 'auto');
+            const reducedMotion = VALID_MOTION_MODES.includes(motionRes.value) ? motionRes.value : 'auto';
+
+            const wakeRes = readJson(STORAGE_KEYS.WAKE_LOCK_ENABLED, false);
+            const wakeLockEnabled = Boolean(wakeRes.value);
+
             const outboxRes = readJson(STORAGE_KEYS.OUTBOX, []);
             if (outboxRes.corrupted) warnings.push('REPAIRED_OUTBOX');
             const packets = deduplicatePackets(outboxRes.value, MAX_PACKETS);
@@ -771,6 +843,8 @@
                 glowBtnColor: glowBtnColor,
                 glowPalette: glowPalette,
                 font: font,
+                reducedMotion: reducedMotion,
+                wakeLockEnabled: wakeLockEnabled,
                 packets: packets,
                 consoleHistory: consoleHistory,
                 telemetryConfig: telemetryConfig,
@@ -789,6 +863,8 @@
                     writeJson(STORAGE_KEYS.GLOW_BTN_COLOR, state.glowBtnColor);
                     writeJson(STORAGE_KEYS.GLOW_PALETTE, state.glowPalette);
                     writeJson(STORAGE_KEYS.FONT, state.font);
+                    writeJson(STORAGE_KEYS.REDUCED_MOTION, state.reducedMotion);
+                    writeJson(STORAGE_KEYS.WAKE_LOCK_ENABLED, state.wakeLockEnabled);
                     writeJson(STORAGE_KEYS.OUTBOX, state.packets);
                     writeJson(STORAGE_KEYS.CONSOLE_HISTORY, state.consoleHistory);
                     writeJson(STORAGE_KEYS.TELEMETRY_CONFIG, state.telemetryConfig);
@@ -828,7 +904,8 @@
     };
 
     /**
-     * IndexedDB Primary Structured Data Store (with transactional safety & graceful fallback)
+     * IndexedDB Primary Structured Store (v2 with Settings, Packets, Command History,
+     * Glow Palettes, Diagnostics, and Backups Metadata stores)
      */
     const createIndexedDbManager = function(idbFactory) {
         let dbInstance = null;
@@ -867,6 +944,15 @@
                         }
                         if (!db.objectStoreNames.contains('logs')) {
                             db.createObjectStore('logs', { keyPath: 'id' });
+                        }
+                        if (!db.objectStoreNames.contains('palettes')) {
+                            db.createObjectStore('palettes', { keyPath: 'hex' });
+                        }
+                        if (!db.objectStoreNames.contains('diagnostics')) {
+                            db.createObjectStore('diagnostics', { keyPath: 'id' });
+                        }
+                        if (!db.objectStoreNames.contains('backups')) {
+                            db.createObjectStore('backups', { keyPath: 'id' });
                         }
                         if (!db.objectStoreNames.contains('meta')) {
                             db.createObjectStore('meta', { keyPath: 'key' });
@@ -945,6 +1031,18 @@
             });
         };
 
+        const replacePalette = async function(paletteArray) {
+            const clean = normalizePalette(paletteArray);
+            return runTransaction(['palettes'], 'readwrite', function(tx) {
+                const store = tx.objectStore('palettes');
+                store.clear();
+                for (let i = 0; i < clean.length; i++) {
+                    store.put({ hex: clean[i], order: i });
+                }
+                return clean.length;
+            });
+        };
+
         const saveSettingsMap = async function(settingsObj) {
             return runTransaction(['settings'], 'readwrite', function(tx) {
                 const store = tx.objectStore('settings');
@@ -966,6 +1064,21 @@
             });
         };
 
+        const recordDiagnosticSnapshot = async function(diagObj) {
+            return runTransaction(['diagnostics'], 'readwrite', function(tx) {
+                const store = tx.objectStore('diagnostics');
+                store.put(Object.assign({ id: 'latest', recordedAt: new Date().toISOString() }, diagObj || {}));
+            });
+        };
+
+        const recordBackupMetadata = async function(entry) {
+            const id = (entry && entry.id) || ('bkp-' + Date.now());
+            return runTransaction(['backups'], 'readwrite', function(tx) {
+                const store = tx.objectStore('backups');
+                store.put(Object.assign({ id: id, recordedAt: new Date().toISOString() }, entry || {}));
+            });
+        };
+
         const saveMeta = async function(metaObj) {
             return runTransaction(['meta'], 'readwrite', function(tx) {
                 const store = tx.objectStore('meta');
@@ -982,10 +1095,11 @@
                 return { ok: false, usedFallback: true, error: opened.error, state: localState };
             }
 
-            const [pktRes, setRes, logRes, metaRes] = await Promise.all([
+            const [pktRes, setRes, logRes, palRes, metaRes] = await Promise.all([
                 getAllFromStore('packets'),
                 getAllFromStore('settings'),
                 getAllFromStore('logs'),
+                getAllFromStore('palettes'),
                 getAllFromStore('meta')
             ]);
 
@@ -998,7 +1112,10 @@
                 if (row && row.key) metaMap[row.key] = row.value;
             });
 
-            // Merge IDB + LocalStorage packets (deduped by UUID, IDB holds deeper archive up to 1000)
+            const idbPalettes = palRes.items
+                .sort(function(a, b) { return (a.order || 0) - (b.order || 0); })
+                .map(function(row) { return row.hex; });
+
             const idbPackets = deduplicatePackets(pktRes.items, MAX_IDB_PACKETS);
             const mergedPackets = deduplicatePackets(idbPackets.concat(localState.packets || []), MAX_IDB_PACKETS);
             const idbLogs = logRes.items.length > 0 ? normalizeConsoleHistory(logRes.items) : (localState.consoleHistory || []);
@@ -1007,8 +1124,12 @@
                 nightMode: typeof settingsMap.nightMode === 'boolean' ? settingsMap.nightMode : localState.nightMode,
                 glowColor: normalizeHexColor(settingsMap.glowColor) || localState.glowColor,
                 glowBtnColor: typeof settingsMap.glowBtnColor === 'string' ? (normalizeHexColor(settingsMap.glowBtnColor) || '') : localState.glowBtnColor,
-                glowPalette: Array.isArray(settingsMap.glowPalette) ? normalizePalette(settingsMap.glowPalette) : localState.glowPalette,
+                glowPalette: idbPalettes.length > 0
+                    ? normalizePalette(idbPalettes)
+                    : (Array.isArray(settingsMap.glowPalette) ? normalizePalette(settingsMap.glowPalette) : localState.glowPalette),
                 font: VALID_FONTS.includes(settingsMap.font) ? settingsMap.font : localState.font,
+                reducedMotion: VALID_MOTION_MODES.includes(settingsMap.reducedMotion) ? settingsMap.reducedMotion : localState.reducedMotion,
+                wakeLockEnabled: typeof settingsMap.wakeLockEnabled === 'boolean' ? settingsMap.wakeLockEnabled : Boolean(localState.wakeLockEnabled),
                 telemetryConfig: settingsMap.telemetryConfig ? normalizeTelemetryConfig(settingsMap.telemetryConfig) : localState.telemetryConfig,
                 tempConfig: settingsMap.tempConfig ? normalizeTempConfig(settingsMap.tempConfig) : localState.tempConfig,
                 packets: mergedPackets,
@@ -1017,12 +1138,15 @@
             });
 
             await replacePackets(hydrated.packets);
+            await replacePalette(hydrated.glowPalette);
             await saveSettingsMap({
                 nightMode: hydrated.nightMode,
                 glowColor: hydrated.glowColor,
                 glowBtnColor: hydrated.glowBtnColor,
                 glowPalette: hydrated.glowPalette,
                 font: hydrated.font,
+                reducedMotion: hydrated.reducedMotion,
+                wakeLockEnabled: hydrated.wakeLockEnabled,
                 telemetryConfig: hydrated.telemetryConfig,
                 tempConfig: hydrated.tempConfig
             });
@@ -1041,48 +1165,76 @@
             isAvailable: function() { return available; },
             getLastError: function() { return lastError; },
             openDatabase: openDatabase,
+            getStoreNames: function() {
+                return dbInstance ? Array.from(dbInstance.objectStoreNames || []) : [];
+            },
             getPackets: async function() {
                 const res = await getAllFromStore('packets');
                 return res.ok ? deduplicatePackets(res.items, MAX_IDB_PACKETS) : null;
             },
+            getPalette: async function() {
+                const res = await getAllFromStore('palettes');
+                return res.ok ? normalizePalette(res.items.map(function(r) { return r.hex; })) : null;
+            },
             replacePackets: replacePackets,
+            replacePalette: replacePalette,
             saveSettingsMap: saveSettingsMap,
             saveLogs: saveLogs,
+            recordDiagnosticSnapshot: recordDiagnosticSnapshot,
+            recordBackupMetadata: recordBackupMetadata,
             saveMeta: saveMeta,
             hydrateAndSyncWithLocalState: hydrateAndSyncWithLocalState
         };
     };
 
     /**
-     * Full Backup & Restore Validation Engine (Local Phase E)
+     * Scoped Backup & Restore Validation Engine (full, settings, packets, palette, logs)
      */
     const createBackupPayload = function(opts) {
         const input = opts || {};
+        const scope = BACKUP_SCOPES.includes(String(input.scope || 'full').toLowerCase())
+            ? String(input.scope || 'full').toLowerCase()
+            : 'full';
         const exportedAt = new Date().toISOString();
-        const packets = deduplicatePackets(input.packets || [], MAX_IDB_PACKETS);
-        const consoleHistory = normalizeConsoleHistory(input.consoleHistory || []);
-        const settings = {
-            nightMode: Boolean(input.nightMode),
-            glowColor: normalizeHexColor(input.glowColor) || DEFAULT_GLOW_COLOR,
-            glowBtnColor: normalizeHexColor(input.glowBtnColor) || '',
-            glowPalette: normalizePalette(input.glowPalette),
-            font: VALID_FONTS.includes(input.font) ? input.font : 'nevera',
-            telemetryConfig: normalizeTelemetryConfig(input.telemetryConfig),
-            tempConfig: normalizeTempConfig(input.tempConfig)
-        };
+        const includeSettings = scope === 'full' || scope === 'settings';
+        const includePalette = scope === 'full' || scope === 'palette';
+        const includePackets = scope === 'full' || scope === 'packets';
+        const includeLogs = scope === 'full' || scope === 'logs';
+
+        const packets = includePackets ? deduplicatePackets(input.packets || [], MAX_IDB_PACKETS) : [];
+        const consoleHistory = includeLogs ? normalizeConsoleHistory(input.consoleHistory || []) : [];
+
+        const settings = (includeSettings || includePalette) ? Object.assign(
+            {},
+            includeSettings ? {
+                nightMode: Boolean(input.nightMode),
+                glowColor: normalizeHexColor(input.glowColor) || DEFAULT_GLOW_COLOR,
+                glowBtnColor: normalizeHexColor(input.glowBtnColor) || '',
+                font: VALID_FONTS.includes(input.font) ? input.font : 'nevera',
+                reducedMotion: VALID_MOTION_MODES.includes(input.reducedMotion) ? input.reducedMotion : 'auto',
+                wakeLockEnabled: Boolean(input.wakeLockEnabled),
+                telemetryConfig: normalizeTelemetryConfig(input.telemetryConfig),
+                tempConfig: normalizeTempConfig(input.tempConfig)
+            } : {},
+            includePalette ? {
+                glowPalette: normalizePalette(input.glowPalette)
+            } : {}
+        ) : null;
 
         return {
             schema: 'autai-zen-backup',
+            scope: scope,
             schemaVersion: SCHEMA_VERSION,
             appVersion: APP_VERSION,
             exportedAt: exportedAt,
-            sourceProtocol: sanitizeText(input.sourceProtocol || 'http:', 24),
+            sourceProtocol: sanitizeText(input.sourceProtocol || 'https:', 24),
             settings: settings,
-            packets: packets,
-            consoleHistory: consoleHistory,
+            packets: includePackets ? packets : undefined,
+            consoleHistory: includeLogs ? consoleHistory : undefined,
             meta: {
+                scope: scope,
                 totalPackets: packets.length,
-                totalPaletteColors: settings.glowPalette.length,
+                totalPaletteColors: settings && settings.glowPalette ? settings.glowPalette.length : 0,
                 totalConsoleLines: consoleHistory.length
             }
         };
@@ -1107,19 +1259,31 @@
 
         const isBackupEnvelope = parsed.schema === 'autai-zen-backup' || (parsed.settings && typeof parsed.settings === 'object');
         const hasPacketsArray = Array.isArray(parsed.packets);
+        const hasLogsArray = Array.isArray(parsed.consoleHistory);
 
-        if (!isBackupEnvelope && !hasPacketsArray) {
+        if (!isBackupEnvelope && !hasPacketsArray && !hasLogsArray) {
             return { ok: false, error: 'UNRECOGNIZED_BACKUP_FORMAT' };
         }
 
         const warnings = [];
         const rawSettings = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : null;
+        const hasCoreSettings = Boolean(rawSettings && (
+            typeof rawSettings.nightMode === 'boolean' ||
+            rawSettings.glowColor ||
+            rawSettings.font
+        ));
+        const hasPalette = Boolean(rawSettings && Array.isArray(rawSettings.glowPalette));
+
         const normalizedSettings = rawSettings ? {
+            hasCoreSettings: hasCoreSettings,
+            hasPalette: hasPalette,
             nightMode: Boolean(rawSettings.nightMode),
             glowColor: normalizeHexColor(rawSettings.glowColor) || DEFAULT_GLOW_COLOR,
             glowBtnColor: normalizeHexColor(rawSettings.glowBtnColor) || '',
-            glowPalette: normalizePalette(rawSettings.glowPalette),
+            glowPalette: hasPalette ? normalizePalette(rawSettings.glowPalette) : [],
             font: VALID_FONTS.includes(rawSettings.font) ? rawSettings.font : 'nevera',
+            reducedMotion: VALID_MOTION_MODES.includes(rawSettings.reducedMotion) ? rawSettings.reducedMotion : 'auto',
+            wakeLockEnabled: Boolean(rawSettings.wakeLockEnabled),
             telemetryConfig: normalizeTelemetryConfig(rawSettings.telemetryConfig),
             tempConfig: normalizeTempConfig(rawSettings.tempConfig)
         } : null;
@@ -1131,18 +1295,20 @@
 
         const existingIds = new Set((currentPackets || []).map(function(p) { return p && p.id; }));
         const newPacketsCount = cleanPackets.filter(function(p) { return !existingIds.has(p.id); }).length;
-        const cleanLogs = Array.isArray(parsed.consoleHistory) ? normalizeConsoleHistory(parsed.consoleHistory) : [];
+        const cleanLogs = hasLogsArray ? normalizeConsoleHistory(parsed.consoleHistory) : [];
 
         return {
             ok: true,
             error: null,
             preview: {
                 schema: parsed.schema || 'packet-export',
+                scope: sanitizeText(parsed.scope || 'full', 24),
                 schemaVersion: Number(parsed.schemaVersion) || 1,
                 appVersion: sanitizeText(parsed.appVersion || 'legacy', 24),
                 exportedAt: sanitizeText(parsed.exportedAt || 'UNKNOWN', 40),
-                hasSettings: Boolean(normalizedSettings),
-                paletteCount: normalizedSettings ? normalizedSettings.glowPalette.length : 0,
+                hasSettings: hasCoreSettings,
+                hasPalette: hasPalette,
+                paletteCount: hasPalette ? normalizedSettings.glowPalette.length : 0,
                 packetCount: cleanPackets.length,
                 newPacketsCount: newPacketsCount,
                 duplicatePacketsCount: cleanPackets.length - newPacketsCount,
@@ -1168,15 +1334,17 @@
         let nextLogs = normalizeConsoleHistory(current.currentLogs || []);
 
         if (backup.settings) {
-            if (sel.settings) {
+            if (sel.settings && backup.settings.hasCoreSettings) {
                 nextState.nightMode = backup.settings.nightMode;
                 nextState.glowColor = backup.settings.glowColor;
                 nextState.glowBtnColor = backup.settings.glowBtnColor;
                 nextState.font = backup.settings.font;
+                nextState.reducedMotion = backup.settings.reducedMotion;
+                nextState.wakeLockEnabled = backup.settings.wakeLockEnabled;
                 nextState.telemetryConfig = backup.settings.telemetryConfig;
                 nextState.tempConfig = backup.settings.tempConfig;
             }
-            if (sel.palette) {
+            if (sel.palette && backup.settings.hasPalette) {
                 if (mode === 'replace') {
                     nextState.glowPalette = normalizePalette(backup.settings.glowPalette);
                 } else {
@@ -1222,9 +1390,12 @@
         DEFAULT_GLOW_COLOR: DEFAULT_GLOW_COLOR,
         DEFAULT_GLOW_PALETTE: DEFAULT_GLOW_PALETTE,
         DEFAULT_HEALTH_ENDPOINT: DEFAULT_HEALTH_ENDPOINT,
+        STATIC_HEALTH_ENDPOINT: STATIC_HEALTH_ENDPOINT,
         STORAGE_KEYS: STORAGE_KEYS,
         PACKET_STATUSES: PACKET_STATUSES,
         PACKET_TYPES: PACKET_TYPES,
+        BACKUP_SCOPES: BACKUP_SCOPES,
+        VALID_MOTION_MODES: VALID_MOTION_MODES,
         sanitizeText: sanitizeText,
         normalizeHexColor: normalizeHexColor,
         hexToRgb: hexToRgb,
@@ -1236,10 +1407,12 @@
         generatePacketId: generatePacketId,
         formatPacketShortId: formatPacketShortId,
         normalizePacket: normalizePacket,
+        appendPacketStatusHistory: appendPacketStatusHistory,
         deduplicatePackets: deduplicatePackets,
         createPacketRecord: createPacketRecord,
         queryPackets: queryPackets,
         findPacketIndex: findPacketIndex,
+        setPacketArchivedInList: setPacketArchivedInList,
         deletePacketFromList: deletePacketFromList,
         sanitizeImportedPacketsPayload: sanitizeImportedPacketsPayload,
         normalizeConsoleHistory: normalizeConsoleHistory,

@@ -285,7 +285,9 @@ test('Local Phases C, G & I: Full script.js runtime executes local commands, dia
         'spectrumCursor', 'glowSatSlider', 'glowSatReadout', 'glowPreviewSwatch',
         'glowHexReadout', 'applyGlowColorBtn', 'addGlowColorBtn', 'glowPaletteList',
         'glowBtnColorDot', 'glowBtnColorReadout', 'applyGlowBtnColorBtn',
-        'resetGlowBtnColorBtn', 'toastNotice'
+        'resetGlowBtnColorBtn', 'backupScopeSelect', 'exportDiagnosticsBtn',
+        'wakeLockToggleBtn', 'reducedMotionBtn', 'wakeLockBadge', 'wakeLockHint',
+        'toastNotice'
     ];
     allIds.forEach(makeEl);
     const bodyEl = makeEl('aod-body');
@@ -345,13 +347,13 @@ test('Local Phases C, G & I: Full script.js runtime executes local commands, dia
     const lastOut = () => outEl.children[outEl.children.length - 1]?.textContent || '';
 
     win.runTerminalCommand('version');
-    assert.ok(lastOut().includes('v2.0.0'));
+    assert.ok(lastOut().includes('v2.1.0'));
 
     win.runTerminalCommand('clock');
     assert.ok(lastOut().includes('LOCAL CLOCK:'));
 
     win.runTerminalCommand('storage');
-    assert.ok(lastOut().includes('AutaiZenDB v1'));
+    assert.ok(lastOut().includes('AutaiZenDB v2'));
 
     win.runTerminalCommand('offline');
     assert.ok(lastOut().includes('LOCAL_BUNDLED'));
@@ -367,7 +369,7 @@ test('Local Phases C, G & I: Full script.js runtime executes local commands, dia
     assert.equal(backupRes.method, 'blob-download');
 
     const diag = await win.collectLocalDiagnostics();
-    assert.equal(diag.appVersion, '2.0.0');
+    assert.equal(diag.appVersion, '2.1.0');
     assert.equal(diag.indexedDbAvailable, true);
     assert.equal(diag.localStorageAvailable, true);
     assert.equal(diag.totalPackets, 1);

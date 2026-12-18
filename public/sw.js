@@ -4,7 +4,7 @@
  * live /api/* bypass, cache diagnostics, and user-controlled update activation.
  */
 
-const CACHE_NAME = 'autai-zen-v9';
+const CACHE_NAME = 'autai-zen-v10';
 
 const ESSENTIAL_ASSETS = [
     '/',
@@ -146,8 +146,9 @@ self.addEventListener('fetch', function(event) {
 
     const requestUrl = new URL(request.url);
 
-    // Always let live /api/* probes bypass SW cache
-    if (requestUrl.origin === self.location.origin && requestUrl.pathname.startsWith('/api/')) {
+    // Always let live /api/* and ?probe= RTT checks bypass SW cache
+    if (requestUrl.origin === self.location.origin &&
+        (requestUrl.pathname.startsWith('/api/') || requestUrl.searchParams.has('probe'))) {
         return;
     }
 
