@@ -1,10 +1,10 @@
 /**
- * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER (v9)
- * 100% local asset caching (including bundled Nevera & Alexana fonts),
- * live /api/* bypass, cache diagnostics, and user-controlled update activation.
+ * AUTAI-_- ZEN: MASTER OFFLINE SERVICE WORKER (v11)
+ * 100% local asset caching (including bundled Nevera & Alexana fonts + circular-wave logo icons),
+ * live /api/* and ?probe= bypass, cache diagnostics, and user-controlled update activation.
  */
 
-const CACHE_NAME = 'autai-zen-v10';
+const CACHE_NAME = 'autai-zen-v11';
 
 const ESSENTIAL_ASSETS = [
     '/',
@@ -15,16 +15,15 @@ const ESSENTIAL_ASSETS = [
     '/manifest.json',
     '/Nevera-Regular.otf',
     '/Alexana.woff',
+    '/favicon.ico',
     '/icon.svg',
+    '/icon-192.png',
+    '/icon-512.png',
+    '/icon-maskable-512.png',
     '/apple-touch-icon.png'
 ];
 
-const OPTIONAL_ASSETS = [
-    '/favicon.ico',
-    '/icon-192.png',
-    '/icon-512.png',
-    '/icon-maskable-512.png'
-];
+const OPTIONAL_ASSETS = [];
 
 self.addEventListener('install', function(event) {
     event.waitUntil(

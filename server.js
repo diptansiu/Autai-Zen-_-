@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const PUBLIC_DIR = path.join(__dirname, 'public');
-export const APP_VERSION = '2.0.0';
+export const APP_VERSION = '2.1.0';
 
 const ESSENTIAL_DISK_ASSETS = [
   'index.html',
@@ -18,7 +18,11 @@ const ESSENTIAL_DISK_ASSETS = [
   'manifest.json',
   'Nevera-Regular.otf',
   'Alexana.woff',
+  'favicon.ico',
   'icon.svg',
+  'icon-192.png',
+  'icon-512.png',
+  'icon-maskable-512.png',
   'apple-touch-icon.png'
 ];
 

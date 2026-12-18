@@ -117,8 +117,8 @@ function createDomHarness(options = {}) {
         'spectrumStage', 'glowSpectrumCanvas', 'spectrumCursor', 'glowSatSlider',
         'glowSatReadout', 'glowPreviewSwatch', 'glowHexReadout', 'applyGlowColorBtn',
         'addGlowColorBtn', 'glowPaletteList', 'glowBtnColorDot', 'glowBtnColorReadout',
-        'applyGlowBtnColorBtn', 'resetGlowBtnColorBtn', 'backupScopeSelect', 'exportDiagnosticsBtn',
-        'wakeLockToggleBtn', 'reducedMotionBtn', 'wakeLockBadge', 'wakeLockHint', 'toastNotice'
+        'applyGlowBtnColorBtn', 'resetGlowBtnColorBtn', 'backupScopeSelect', 'persistStorageBtn', 'exportDiagnosticsBtn',
+        'wakeLockToggleBtn', 'reducedMotionBtn', 'clockFormatBtn', 'telemetryToggleBtn', 'wakeLockBadge', 'wakeLockHint', 'toastNotice'
     ];
     htmlIds.forEach((id) => createElement('div', id));
 
@@ -311,11 +311,11 @@ test('E1: All Nevera terminal commands validate inputs, keep confirmation on cle
 // =========================================================================
 // F. SERVICE WORKER & EXPRESS SERVER SECURITY/HTTP TESTS
 // =========================================================================
-test('F1: Service Worker v10 enforces essential assets, cleans older caches, bypasses /api & ?probe=, and supports diagnostics', async () => {
+test('F1: Service Worker v11 enforces essential assets, cleans older caches, bypasses /api & ?probe=, and supports diagnostics', async () => {
     const swCode = fs.readFileSync(path.join(PUBLIC_DIR, 'sw.js'), 'utf8');
     const listeners = {};
     const cachesStore = new Map([
-        ['autai-zen-v9', new Map([['/', 'old']])]
+        ['autai-zen-v10', new Map([['/', 'old']])]
     ]);
 
     const swGlobal = {
@@ -360,8 +360,8 @@ test('F1: Service Worker v10 enforces essential assets, cleans older caches, byp
             delete: async (name) => cachesStore.delete(name),
             match: async (req) => {
                 const u = typeof req === 'string' ? req : new URL(req.url, 'https://zen.example.com').pathname;
-                const v10 = cachesStore.get('autai-zen-v10');
-                return v10 ? (v10.get(u) || null) : null;
+                const v11 = cachesStore.get('autai-zen-v11');
+                return v11 ? (v11.get(u) || null) : null;
             }
         }
     };
@@ -373,13 +373,13 @@ test('F1: Service Worker v10 enforces essential assets, cleans older caches, byp
     let installPromise;
     listeners.install({ waitUntil: (p) => { installPromise = p; } });
     await installPromise;
-    assert.ok(cachesStore.has('autai-zen-v10'));
+    assert.ok(cachesStore.has('autai-zen-v11'));
 
     // Activate removes older cache
     let activatePromise;
     listeners.activate({ waitUntil: (p) => { activatePromise = p; } });
     await activatePromise;
-    assert.equal(cachesStore.has('autai-zen-v9'), false);
+    assert.equal(cachesStore.has('autai-zen-v10'), false);
 
     // /api/health bypasses SW fetch handler
     let respondCalled = false;
@@ -406,7 +406,7 @@ test('F1: Service Worker v10 enforces essential assets, cleans older caches, byp
         waitUntil: (p) => { msgPromise = p; }
     });
     await msgPromise;
-    assert.equal(reply.cacheName, 'autai-zen-v10');
+    assert.equal(reply.cacheName, 'autai-zen-v11');
     assert.equal(reply.offlineReady, true);
 });
 
@@ -499,6 +499,8 @@ test('H1: Standalone HTML export embeds CSS, ZenCore, Script, Fonts, and Icons w
 
     assert.ok(html.includes('data-standalone="true"'));
     assert.equal(/<link\s+rel="manifest"/i.test(html), false);
+    assert.equal(/<link[^>]+href="\/favicon\.ico"/i.test(html), false);
+    assert.equal(/<img[^>]+src="\/icon\.svg"/i.test(html), false);
     assert.equal(/<link\s+rel="stylesheet"\s+href="\/style\.css"/i.test(html), false);
     assert.equal(/<script\s+src="\/zen-core\.js"/i.test(html), false);
     assert.equal(/<script\s+src="\/script\.js"/i.test(html), false);

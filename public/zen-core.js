@@ -26,6 +26,7 @@
     const DEFAULT_GLOW_COLOR = '#FF9F0A';
     const DEFAULT_GLOW_PALETTE = ['#FF9F0A', '#34C759', '#00F0FF', '#BF5AF2', '#FF375F'];
     const VALID_FONTS = ['nevera', 'alexana'];
+    const VALID_CLOCK_FORMATS = ['12h', '24h'];
     const VALID_MOTION_MODES = ['auto', 'reduce', 'full'];
     const PACKET_STATUSES = [
         'CREATED',
@@ -48,6 +49,7 @@
         GLOW_BTN_COLOR: 'autai_zen_glow_btn_color',
         GLOW_PALETTE: 'autai_zen_glow_palette',
         FONT: 'autai_zen_font',
+        CLOCK_FORMAT: 'autai_zen_clock_format',
         REDUCED_MOTION: 'autai_zen_reduced_motion',
         WAKE_LOCK_ENABLED: 'autai_zen_wake_lock',
         OUTBOX: 'autai_zen_offline_packets',
@@ -168,6 +170,16 @@
             }
         }
         return false;
+    };
+
+    const computeFnv1aChecksum = function(input) {
+        const str = typeof input === 'string' ? input : JSON.stringify(input || '');
+        let hash = 0x811c9dc5;
+        for (let i = 0; i < str.length; i++) {
+            hash ^= str.charCodeAt(i);
+            hash = Math.imul(hash, 0x01000193);
+        }
+        return (hash >>> 0).toString(16).padStart(8, '0').toUpperCase();
     };
 
     const parseJsonSafely = function(rawText) {
@@ -574,11 +586,12 @@
     };
 
     const normalizeTelemetryConfig = function(raw) {
-        const defaults = { endpoint: DEFAULT_HEALTH_ENDPOINT, timeoutMs: 2500 };
+        const defaults = { enabled: true, endpoint: DEFAULT_HEALTH_ENDPOINT, timeoutMs: 2500 };
         if (!raw || typeof raw !== 'object') return defaults;
         const urlCheck = validateHttpUrl(raw.endpoint, true);
         const timeout = Number(raw.timeoutMs);
         return {
+            enabled: raw.enabled !== false,
             endpoint: urlCheck.valid ? urlCheck.url : DEFAULT_HEALTH_ENDPOINT,
             timeoutMs: Number.isFinite(timeout) ? Math.max(500, Math.min(10000, Math.round(timeout))) : 2500
         };
@@ -688,14 +701,18 @@
         return 'N/A';
     };
 
-    const formatClockParts = function(dateInput) {
+    const formatClockParts = function(dateInput, use24Hour) {
         const now = dateInput instanceof Date ? dateInput : new Date(dateInput || Date.now());
         const hourRaw = now.getHours();
         const isPM = hourRaw >= 12;
-        let hour12 = hourRaw % 12;
-        if (hour12 === 0) hour12 = 12;
+        const is24h = Boolean(use24Hour);
+        let displayHour = hourRaw;
+        if (!is24h) {
+            displayHour = hourRaw % 12;
+            if (displayHour === 0) displayHour = 12;
+        }
 
-        const hours = String(hour12).padStart(2, '0');
+        const hours = String(displayHour).padStart(2, '0');
         const minutes = String(now.getMinutes()).padStart(2, '0');
         const seconds = String(now.getSeconds()).padStart(2, '0');
         const weekdays = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
@@ -704,15 +721,16 @@
             String(now.getDate()).padStart(2, '0') + '/' +
             String(now.getMonth() + 1).padStart(2, '0') + '/' +
             now.getFullYear();
-        const dateKey = now.getFullYear() + '-' + now.getMonth() + '-' + now.getDate();
+        const dateKey = now.getFullYear() + '-' + now.getMonth() + '-' + now.getDate() + '-' + (is24h ? '24' : '12');
 
         return {
             hours: hours,
             minutes: minutes,
             seconds: seconds,
             hm: hours + ':' + minutes,
-            period: isPM ? 'PM' : 'AM',
+            period: is24h ? '24H' : (isPM ? 'PM' : 'AM'),
             isPM: isPM,
+            is24h: is24h,
             dayName: dayName,
             fullDate: fullDate,
             dateKey: dateKey
@@ -808,6 +826,9 @@
             if (fontRes.corrupted) warnings.push('REPAIRED_FONT_PREF');
             const font = VALID_FONTS.includes(fontRes.value) ? fontRes.value : 'nevera';
 
+            const clockFmtRes = readJson(STORAGE_KEYS.CLOCK_FORMAT, '12h');
+            const clockFormat = VALID_CLOCK_FORMATS.includes(clockFmtRes.value) ? clockFmtRes.value : '12h';
+
             const motionRes = readJson(STORAGE_KEYS.REDUCED_MOTION, 'auto');
             const reducedMotion = VALID_MOTION_MODES.includes(motionRes.value) ? motionRes.value : 'auto';
 
@@ -843,6 +864,7 @@
                 glowBtnColor: glowBtnColor,
                 glowPalette: glowPalette,
                 font: font,
+                clockFormat: clockFormat,
                 reducedMotion: reducedMotion,
                 wakeLockEnabled: wakeLockEnabled,
                 packets: packets,
@@ -863,6 +885,7 @@
                     writeJson(STORAGE_KEYS.GLOW_BTN_COLOR, state.glowBtnColor);
                     writeJson(STORAGE_KEYS.GLOW_PALETTE, state.glowPalette);
                     writeJson(STORAGE_KEYS.FONT, state.font);
+                    writeJson(STORAGE_KEYS.CLOCK_FORMAT, state.clockFormat);
                     writeJson(STORAGE_KEYS.REDUCED_MOTION, state.reducedMotion);
                     writeJson(STORAGE_KEYS.WAKE_LOCK_ENABLED, state.wakeLockEnabled);
                     writeJson(STORAGE_KEYS.OUTBOX, state.packets);
@@ -1128,6 +1151,7 @@
                     ? normalizePalette(idbPalettes)
                     : (Array.isArray(settingsMap.glowPalette) ? normalizePalette(settingsMap.glowPalette) : localState.glowPalette),
                 font: VALID_FONTS.includes(settingsMap.font) ? settingsMap.font : localState.font,
+                clockFormat: VALID_CLOCK_FORMATS.includes(settingsMap.clockFormat) ? settingsMap.clockFormat : (localState.clockFormat || '12h'),
                 reducedMotion: VALID_MOTION_MODES.includes(settingsMap.reducedMotion) ? settingsMap.reducedMotion : localState.reducedMotion,
                 wakeLockEnabled: typeof settingsMap.wakeLockEnabled === 'boolean' ? settingsMap.wakeLockEnabled : Boolean(localState.wakeLockEnabled),
                 telemetryConfig: settingsMap.telemetryConfig ? normalizeTelemetryConfig(settingsMap.telemetryConfig) : localState.telemetryConfig,
@@ -1145,6 +1169,7 @@
                 glowBtnColor: hydrated.glowBtnColor,
                 glowPalette: hydrated.glowPalette,
                 font: hydrated.font,
+                clockFormat: hydrated.clockFormat,
                 reducedMotion: hydrated.reducedMotion,
                 wakeLockEnabled: hydrated.wakeLockEnabled,
                 telemetryConfig: hydrated.telemetryConfig,
@@ -1211,6 +1236,7 @@
                 glowColor: normalizeHexColor(input.glowColor) || DEFAULT_GLOW_COLOR,
                 glowBtnColor: normalizeHexColor(input.glowBtnColor) || '',
                 font: VALID_FONTS.includes(input.font) ? input.font : 'nevera',
+                clockFormat: VALID_CLOCK_FORMATS.includes(input.clockFormat) ? input.clockFormat : '12h',
                 reducedMotion: VALID_MOTION_MODES.includes(input.reducedMotion) ? input.reducedMotion : 'auto',
                 wakeLockEnabled: Boolean(input.wakeLockEnabled),
                 telemetryConfig: normalizeTelemetryConfig(input.telemetryConfig),
@@ -1221,6 +1247,15 @@
             } : {}
         ) : null;
 
+        const packetsField = includePackets ? packets : undefined;
+        const logsField = includeLogs ? consoleHistory : undefined;
+        const checksumInput = JSON.stringify({
+            scope: scope,
+            settings: settings,
+            packets: packetsField || null,
+            consoleHistory: logsField || null
+        });
+
         return {
             schema: 'autai-zen-backup',
             scope: scope,
@@ -1229,8 +1264,12 @@
             exportedAt: exportedAt,
             sourceProtocol: sanitizeText(input.sourceProtocol || 'https:', 24),
             settings: settings,
-            packets: includePackets ? packets : undefined,
-            consoleHistory: includeLogs ? consoleHistory : undefined,
+            packets: packetsField,
+            consoleHistory: logsField,
+            integrity: {
+                algorithm: 'FNV1A-32',
+                checksum: computeFnv1aChecksum(checksumInput)
+            },
             meta: {
                 scope: scope,
                 totalPackets: packets.length,
@@ -1266,6 +1305,19 @@
         }
 
         const warnings = [];
+        if (parsed.integrity && typeof parsed.integrity === 'object' && parsed.integrity.checksum) {
+            const expectedInput = JSON.stringify({
+                scope: sanitizeText(parsed.scope || 'full', 24),
+                settings: parsed.settings || null,
+                packets: hasPacketsArray ? parsed.packets : null,
+                consoleHistory: hasLogsArray ? parsed.consoleHistory : null
+            });
+            const computed = computeFnv1aChecksum(expectedInput);
+            if (computed !== String(parsed.integrity.checksum).toUpperCase()) {
+                warnings.push('INTEGRITY_MISMATCH');
+            }
+        }
+
         const rawSettings = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : null;
         const hasCoreSettings = Boolean(rawSettings && (
             typeof rawSettings.nightMode === 'boolean' ||
@@ -1282,6 +1334,7 @@
             glowBtnColor: normalizeHexColor(rawSettings.glowBtnColor) || '',
             glowPalette: hasPalette ? normalizePalette(rawSettings.glowPalette) : [],
             font: VALID_FONTS.includes(rawSettings.font) ? rawSettings.font : 'nevera',
+            clockFormat: VALID_CLOCK_FORMATS.includes(rawSettings.clockFormat) ? rawSettings.clockFormat : '12h',
             reducedMotion: VALID_MOTION_MODES.includes(rawSettings.reducedMotion) ? rawSettings.reducedMotion : 'auto',
             wakeLockEnabled: Boolean(rawSettings.wakeLockEnabled),
             telemetryConfig: normalizeTelemetryConfig(rawSettings.telemetryConfig),
@@ -1306,6 +1359,7 @@
                 schemaVersion: Number(parsed.schemaVersion) || 1,
                 appVersion: sanitizeText(parsed.appVersion || 'legacy', 24),
                 exportedAt: sanitizeText(parsed.exportedAt || 'UNKNOWN', 40),
+                integrityVerified: Boolean(parsed.integrity && parsed.integrity.checksum && !warnings.includes('INTEGRITY_MISMATCH')),
                 hasSettings: hasCoreSettings,
                 hasPalette: hasPalette,
                 paletteCount: hasPalette ? normalizedSettings.glowPalette.length : 0,
@@ -1339,6 +1393,7 @@
                 nextState.glowColor = backup.settings.glowColor;
                 nextState.glowBtnColor = backup.settings.glowBtnColor;
                 nextState.font = backup.settings.font;
+                nextState.clockFormat = backup.settings.clockFormat || '12h';
                 nextState.reducedMotion = backup.settings.reducedMotion;
                 nextState.wakeLockEnabled = backup.settings.wakeLockEnabled;
                 nextState.telemetryConfig = backup.settings.telemetryConfig;
@@ -1395,6 +1450,7 @@
         PACKET_STATUSES: PACKET_STATUSES,
         PACKET_TYPES: PACKET_TYPES,
         BACKUP_SCOPES: BACKUP_SCOPES,
+        VALID_CLOCK_FORMATS: VALID_CLOCK_FORMATS,
         VALID_MOTION_MODES: VALID_MOTION_MODES,
         sanitizeText: sanitizeText,
         normalizeHexColor: normalizeHexColor,
@@ -1403,6 +1459,7 @@
         hslToHex: hslToHex,
         validateHttpUrl: validateHttpUrl,
         hasDangerousKeys: hasDangerousKeys,
+        computeFnv1aChecksum: computeFnv1aChecksum,
         parseJsonSafely: parseJsonSafely,
         generatePacketId: generatePacketId,
         formatPacketShortId: formatPacketShortId,

@@ -9,6 +9,7 @@
     "background_color": "#000000",
     "theme_color": "#000000",
     "orientation": "any",
+    "categories": ["utilities", "productivity"],
     "icons": [
         {
             "src": "/icon-192.png",

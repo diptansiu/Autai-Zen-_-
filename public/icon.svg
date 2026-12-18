@@ -1,8 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#050507"/>
-  <circle cx="256" cy="256" r="184" fill="none" stroke="#e6ebf0" stroke-width="20"/>
-  <line x1="256" y1="256" x2="188" y2="188" stroke="#ffffff" stroke-width="18" stroke-linecap="round"/>
-  <line x1="256" y1="256" x2="366" y2="192" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/>
-  <circle cx="256" cy="256" r="14" fill="#ffffff"/>
-  <circle cx="378" cy="134" r="24" fill="#34C759"/>
+  <rect width="512" height="512" fill="#000000"/>
+  <defs>
+    <clipPath id="orbClip">
+      <circle cx="256" cy="256" r="176"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#orbClip)" fill="none" stroke="#ffffff" stroke-linecap="round">
+    <path d="M72 256 C132 146 196 146 256 256 C316 366 380 366 440 256" stroke-width="8" opacity="0.96"/>
+    <path d="M72 256 C132 366 196 366 256 256 C316 146 380 146 440 256" stroke-width="8" opacity="0.96"/>
+    <path d="M72 246 C140 112 204 112 256 218 C308 112 372 112 440 246" stroke-width="6" opacity="0.88"/>
+    <path d="M72 266 C140 400 204 400 256 294 C308 400 372 400 440 266" stroke-width="6" opacity="0.88"/>
+    <path d="M78 214 C150 96 212 96 256 178 C300 96 362 96 434 214" stroke-width="5" opacity="0.72"/>
+    <path d="M78 298 C150 416 212 416 256 334 C300 416 362 416 434 298" stroke-width="5" opacity="0.72"/>
+    <path d="M96 168 C166 74 222 74 256 140 C290 74 346 74 416 168" stroke-width="4" opacity="0.54"/>
+    <path d="M96 344 C166 438 222 438 256 372 C290 438 346 438 416 344" stroke-width="4" opacity="0.54"/>
+  </g>
+  <circle cx="256" cy="256" r="184" fill="none" stroke="#ffffff" stroke-width="18"/>
 </svg>

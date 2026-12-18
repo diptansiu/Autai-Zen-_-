@@ -43,6 +43,7 @@
         glowBtnColor: initialState.glowBtnColor,
         glowPalette: initialState.glowPalette.slice(),
         font: initialState.font,
+        clockFormat: initialState.clockFormat || '12h',
         reducedMotion: initialState.reducedMotion || 'auto',
         wakeLockEnabled: Boolean(initialState.wakeLockEnabled),
         lastBackupAt: initialState.lastBackupAt,
@@ -105,6 +106,7 @@
         cancelRestoreBtn: document.getElementById('cancelRestoreBtn'),
         diagnosticsModal: document.getElementById('diagnosticsModal'),
         diagnosticsList: document.getElementById('diagnosticsList'),
+        persistStorageBtn: document.getElementById('persistStorageBtn'),
         exportDiagnosticsBtn: document.getElementById('exportDiagnosticsBtn'),
         refreshDiagnosticsBtn: document.getElementById('refreshDiagnosticsBtn'),
         closeDiagnosticsBtn: document.getElementById('closeDiagnosticsBtn'),
@@ -119,6 +121,8 @@
         wakeLockHint: document.getElementById('wakeLockHint'),
         wakeLockToggleBtn: document.getElementById('wakeLockToggleBtn'),
         reducedMotionBtn: document.getElementById('reducedMotionBtn'),
+        clockFormatBtn: document.getElementById('clockFormatBtn'),
+        telemetryToggleBtn: document.getElementById('telemetryToggleBtn'),
         glowModal: document.getElementById('glowModal'),
         closeGlowBtn: document.getElementById('closeGlowBtn'),
         glowToggleBtn: document.getElementById('glowToggleBtn'),
@@ -158,6 +162,25 @@
     let clearPacketsTimerId = null;
     let wakeLockSentinel = null;
     let resolvedStaticProbe = false;
+    let lastFocusedBeforeModal = null;
+    let lastLatencyMeasuredAt = null;
+
+    const captureModalFocus = function() {
+        try {
+            if (document.activeElement && document.activeElement !== document.body) {
+                lastFocusedBeforeModal = document.activeElement;
+            }
+        } catch (e) {}
+    };
+
+    const restoreModalFocus = function() {
+        try {
+            if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
+                lastFocusedBeforeModal.focus();
+            }
+        } catch (e) {}
+        lastFocusedBeforeModal = null;
+    };
 
     let currentGlowHex = initialState.glowColor;
     let spectrumState = { hue: 36, sat: 100, light: 52 };
@@ -193,6 +216,7 @@
             glowBtnColor: runtimeState.glowBtnColor,
             glowPalette: runtimeState.glowPalette,
             font: runtimeState.font,
+            clockFormat: runtimeState.clockFormat,
             reducedMotion: runtimeState.reducedMotion,
             wakeLockEnabled: runtimeState.wakeLockEnabled,
             telemetryConfig: telemetryConfig,
@@ -203,6 +227,7 @@
         storageManager.writeJson(STORAGE_KEYS.GLOW_BTN_COLOR, snapshot.glowBtnColor);
         storageManager.writeJson(STORAGE_KEYS.GLOW_PALETTE, snapshot.glowPalette);
         storageManager.writeJson(STORAGE_KEYS.FONT, snapshot.font);
+        storageManager.writeJson(STORAGE_KEYS.CLOCK_FORMAT, snapshot.clockFormat);
         storageManager.writeJson(STORAGE_KEYS.REDUCED_MOTION, snapshot.reducedMotion);
         storageManager.writeJson(STORAGE_KEYS.WAKE_LOCK_ENABLED, snapshot.wakeLockEnabled);
         storageManager.writeJson(STORAGE_KEYS.TELEMETRY_CONFIG, snapshot.telemetryConfig);
@@ -491,10 +516,19 @@
     };
 
     /**
-     * Battery-Optimized AOD Clock Engine (System-clock aligned setTimeout, zero 60fps spin)
+     * Battery-Optimized AOD Clock Engine (System-clock aligned setTimeout, 12h/24h support)
      */
+    const resetClockRenderCache = function() {
+        lastClockRender.hm = '';
+        lastClockRender.seconds = '';
+        lastClockRender.period = '';
+        lastClockRender.dateKey = '';
+        lastClockRender.dotColor = '';
+    };
+
     const renderClockTick = function(nowDate) {
-        const parts = Core.formatClockParts(nowDate || new Date());
+        const use24 = runtimeState.clockFormat === '24h';
+        const parts = Core.formatClockParts(nowDate || new Date(), use24);
 
         if (aodElements.mainClock && parts.hm !== lastClockRender.hm) {
             lastClockRender.hm = parts.hm;
@@ -578,11 +612,20 @@
             if (aodElements.pingValue) aodElements.pingValue.textContent = 'LOC';
             if (aodElements.pingUnit) aodElements.pingUnit.textContent = 'OFFLINE';
             setTerminalStatus(reasonText || 'AOD_SYNC_LOCAL // OFFLINE_READY');
+        } else if (telemetryConfig.enabled === false) {
+            if (aodElements.pingValue) aodElements.pingValue.textContent = 'OFF';
+            if (aodElements.pingUnit) aodElements.pingUnit.textContent = 'DISABLED';
+            setTerminalStatus('NET_PROBE // DISABLED BY USER');
         }
     };
 
     const runSmartMatchingPulse = async function() {
         if (document.hidden) return null;
+
+        if (telemetryConfig.enabled === false) {
+            applyOfflineUIState(Boolean(navigator.onLine));
+            return { ok: false, disabled: true, rttMs: null };
+        }
 
         if (!navigator.onLine) {
             applyOfflineUIState(false, 'AOD_SYNC_LOCAL // OFFLINE_READY');
@@ -647,6 +690,7 @@
 
             const rttMs = Math.max(0, Math.round(performance.now() - pulseStart));
             const stats = latencyTracker.record(rttMs, true, activeUrl.split('?')[0]);
+            lastLatencyMeasuredAt = new Date().toISOString();
 
             applyOfflineUIState(true);
             if (aodElements.pingValue) aodElements.pingValue.textContent = String(rttMs);
@@ -658,7 +702,7 @@
             }
             setTerminalStatus('HTTP_RTT // ' + rttMs + 'MS (AVG ' + stats.avgMs + 'MS)');
             triggerPacketPulse();
-            return { ok: true, rttMs: rttMs, stats: stats, endpoint: activeUrl.split('?')[0] };
+            return { ok: true, rttMs: rttMs, stats: stats, endpoint: activeUrl.split('?')[0], measuredAt: lastLatencyMeasuredAt };
         } catch (networkError) {
             if (timeoutId) window.clearTimeout(timeoutId);
             const stats = latencyTracker.record(null, false, urlCheck.url);
@@ -691,6 +735,7 @@
             return { ok: false, error: check.reason };
         }
         telemetryConfig = Core.normalizeTelemetryConfig({
+            enabled: telemetryConfig.enabled,
             endpoint: check.url,
             timeoutMs: telemetryConfig.timeoutMs
         });
@@ -708,8 +753,43 @@
 
     const startNetworkPolling = function() {
         stopNetworkPolling();
-        if (document.hidden) return;
+        if (document.hidden || telemetryConfig.enabled === false) return;
         pollIntervalId = window.setInterval(runSmartMatchingPulse, 8000);
+    };
+
+    const applyTelemetryToggleUI = function() {
+        const enabled = telemetryConfig.enabled !== false;
+        if (aodElements.telemetryToggleBtn) {
+            aodElements.telemetryToggleBtn.textContent = enabled ? 'NET PROBE: ON' : 'NET PROBE: OFF';
+            aodElements.telemetryToggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+        }
+    };
+
+    const toggleTelemetryPolling = function(forceState, silent) {
+        const nextEnabled = typeof forceState === 'boolean'
+            ? forceState
+            : telemetryConfig.enabled === false;
+        telemetryConfig = Core.normalizeTelemetryConfig({
+            enabled: nextEnabled,
+            endpoint: telemetryConfig.endpoint,
+            timeoutMs: telemetryConfig.timeoutMs
+        });
+        persistSettingsToAllStores();
+        applyTelemetryToggleUI();
+        if (nextEnabled) {
+            runSmartMatchingPulse();
+            startNetworkPolling();
+        } else {
+            stopNetworkPolling();
+            applyOfflineUIState(Boolean(navigator.onLine));
+        }
+        if (!silent) {
+            const label = nextEnabled ? 'NET PROBE: ON' : 'NET PROBE: OFF';
+            showToast(label);
+            setTerminalStatus(label);
+            appendConsoleLine('SYSTEM: ' + label);
+        }
+        return nextEnabled;
     };
 
     /**
@@ -719,10 +799,12 @@
         const isOn = Boolean(aodElements.body && aodElements.body.classList.contains('night-mode'));
         if (aodElements.glowBtn) {
             aodElements.glowBtn.classList.toggle('active', isOn);
+            aodElements.glowBtn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
         }
         if (aodElements.glowToggleBtn) {
             aodElements.glowToggleBtn.textContent = isOn ? 'GLOW: ON' : 'GLOW: OFF';
             aodElements.glowToggleBtn.classList.toggle('is-on', isOn);
+            aodElements.glowToggleBtn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
         }
     };
 
@@ -949,16 +1031,21 @@
 
     const openGlowModal = function() {
         if (!aodElements.glowModal) return;
+        captureModalFocus();
         aodElements.glowModal.hidden = false;
         renderGlowSpectrumCanvas();
         updateSpectrumCursorFromState();
         renderGlowPalette();
         refreshGlowToggleButton();
+        if (aodElements.closeGlowBtn && typeof aodElements.closeGlowBtn.focus === 'function') {
+            aodElements.closeGlowBtn.focus();
+        }
     };
 
     const closeGlowModal = function() {
-        if (aodElements.glowModal) {
+        if (aodElements.glowModal && !aodElements.glowModal.hidden) {
             aodElements.glowModal.hidden = true;
+            restoreModalFocus();
         }
     };
 
@@ -1080,6 +1167,35 @@
         const currentIsAlexana = Boolean(aodElements.body && aodElements.body.classList.contains('font-alexana'));
         const nextFont = targetFont ? String(targetFont).toLowerCase() : (currentIsAlexana ? 'nevera' : 'alexana');
         applyFontPreference(nextFont === 'alexana' ? 'alexana' : 'nevera', false);
+    };
+
+    const applyClockFormatPreference = function(formatKey, silent) {
+        const clean = Core.VALID_CLOCK_FORMATS.includes(String(formatKey || '').toLowerCase())
+            ? String(formatKey).toLowerCase()
+            : '12h';
+        runtimeState.clockFormat = clean;
+        if (aodElements.clockFormatBtn) {
+            aodElements.clockFormatBtn.textContent = 'CLOCK: ' + clean.toUpperCase();
+            aodElements.clockFormatBtn.setAttribute('aria-pressed', clean === '24h' ? 'true' : 'false');
+        }
+        resetClockRenderCache();
+        renderClockTick(new Date());
+        persistSettingsToAllStores();
+
+        if (!silent) {
+            const msg = 'CLOCK_FORMAT // ' + clean.toUpperCase();
+            setTerminalStatus(msg);
+            showToast('CLOCK: ' + clean.toUpperCase());
+            appendConsoleLine('SYSTEM: ' + msg);
+        }
+        return clean;
+    };
+
+    const toggleClockFormat = function(targetFormat) {
+        const next = targetFormat
+            ? String(targetFormat).toLowerCase()
+            : (runtimeState.clockFormat === '24h' ? '12h' : '24h');
+        return applyClockFormatPreference(next, false);
     };
 
     const copyTextWithFallback = async function(text) {
@@ -1265,6 +1381,7 @@
             glowBtnColor: runtimeState.glowBtnColor,
             glowPalette: runtimeState.glowPalette,
             font: runtimeState.font,
+            clockFormat: runtimeState.clockFormat,
             reducedMotion: runtimeState.reducedMotion,
             wakeLockEnabled: runtimeState.wakeLockEnabled,
             telemetryConfig: telemetryConfig,
@@ -1327,7 +1444,8 @@
             aodElements.restorePreviewSummary.textContent =
                 'Backup v' + p.schemaVersion + ' (' + p.exportedAt + '): ' +
                 p.packetCount + ' packets (' + p.newPacketsCount + ' new), ' +
-                p.paletteCount + ' palette colors, ' + p.logCount + ' logs.' +
+                p.paletteCount + ' palette colors, ' + p.logCount + ' logs' +
+                (p.integrityVerified ? ' | Checksum OK.' : '.') +
                 (p.warnings.length ? ' Warnings: ' + p.warnings.join(', ') : '');
         }
         if (aodElements.restoreOptSettings) {
@@ -1350,15 +1468,20 @@
             aodElements.restoreReplaceCheck.checked = false;
         }
         if (aodElements.restoreModal) {
+            captureModalFocus();
             aodElements.restoreModal.hidden = false;
+            if (aodElements.confirmRestoreBtn && typeof aodElements.confirmRestoreBtn.focus === 'function') {
+                aodElements.confirmRestoreBtn.focus();
+            }
         }
         return previewRes;
     };
 
     const closeRestoreModal = function() {
         pendingRestorePreview = null;
-        if (aodElements.restoreModal) {
+        if (aodElements.restoreModal && !aodElements.restoreModal.hidden) {
             aodElements.restoreModal.hidden = true;
+            restoreModalFocus();
         }
     };
 
@@ -1382,6 +1505,7 @@
                 glowBtnColor: runtimeState.glowBtnColor,
                 glowPalette: runtimeState.glowPalette,
                 font: runtimeState.font,
+                clockFormat: runtimeState.clockFormat,
                 reducedMotion: runtimeState.reducedMotion,
                 wakeLockEnabled: runtimeState.wakeLockEnabled,
                 telemetryConfig: telemetryConfig,
@@ -1398,6 +1522,12 @@
         if (selection.settings) {
             telemetryConfig = Core.normalizeTelemetryConfig(applied.state.telemetryConfig);
             resolvedStaticProbe = false;
+            applyTelemetryToggleUI();
+            if (telemetryConfig.enabled === false) {
+                stopNetworkPolling();
+            } else {
+                startNetworkPolling();
+            }
             const nextTemp = applied.state.tempConfig;
             if (nextTemp && nextTemp.mode === 'manual') {
                 temperatureProvider.setManualReading(nextTemp.value, nextTemp.unit);
@@ -1406,6 +1536,7 @@
             }
             renderTemperatureDisplay();
             applyFontPreference(applied.state.font, true);
+            applyClockFormatPreference(applied.state.clockFormat || '12h', true);
             applyReducedMotionPreference(applied.state.reducedMotion || 'auto', true);
             applyWakeLockState(Boolean(applied.state.wakeLockEnabled), true);
             applyGlowColor(applied.state.glowColor, applied.state.nightMode, true);
@@ -1592,6 +1723,25 @@
             return Boolean(p.archived);
         }).length;
 
+        let storagePersisted = 'UNSUPPORTED';
+        if (navigator.storage && typeof navigator.storage.persisted === 'function') {
+            try {
+                storagePersisted = (await navigator.storage.persisted()) ? 'GRANTED' : 'BEST_EFFORT';
+            } catch (e) {
+                storagePersisted = 'UNAVAILABLE';
+            }
+        }
+
+        const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+        const connectionInfo = conn
+            ? {
+                effectiveType: conn.effectiveType || 'unknown',
+                rtt: typeof conn.rtt === 'number' ? conn.rtt : null,
+                saveData: Boolean(conn.saveData)
+            }
+            : null;
+        const rttStats = latencyTracker.getStats();
+
         const isFile = window.location.protocol === 'file:';
         const runtimeStatus = isFile
             ? 'STANDALONE_FILE_MODE'
@@ -1606,15 +1756,21 @@
             protocol: window.location.protocol,
             standaloneMode: isStandaloneMode(),
             layoutMode: aodElements.body ? aodElements.body.getAttribute('data-layout') : 'wide',
+            clockFormat: runtimeState.clockFormat,
             indexedDbAvailable: idbManager.isAvailable(),
             dbName: Core.IDB_NAME,
             dbVersion: Core.IDB_VERSION,
             idbStores: idbManager.getStoreNames(),
             localStorageAvailable: storageManager.isAvailable(),
             schemaVersion: Core.SCHEMA_VERSION,
+            storagePersisted: storagePersisted,
             cacheAvailable: typeof caches !== 'undefined',
             cacheStatus: cacheDiag ? (cacheDiag.cacheName + ' (' + cacheDiag.essentialCached + '/' + cacheDiag.essentialTotal + ')') : (isFile ? 'N/A (file://)' : 'UNAVAILABLE_OR_SYNCING'),
             serviceWorkerStatus: !swSupported ? 'UNSUPPORTED' : (navigator.serviceWorker.controller ? 'ACTIVE' : (swReg ? 'REGISTERED' : 'NOT_ACTIVE')),
+            telemetryEnabled: telemetryConfig.enabled !== false,
+            lastLatencyMeasuredAt: lastLatencyMeasuredAt || 'NONE',
+            rttStats: rttStats,
+            connectionInfo: connectionInfo,
             wakeLockSupported: Boolean(navigator.wakeLock && typeof navigator.wakeLock.request === 'function'),
             wakeLockEnabled: runtimeState.wakeLockEnabled,
             wakeLockActive: Boolean(wakeLockSentinel),
@@ -1631,6 +1787,31 @@
 
         idbManager.recordDiagnosticSnapshot(diag).catch(function() {});
         return diag;
+    };
+
+    const requestPersistentStorage = async function(silent) {
+        if (!navigator.storage || typeof navigator.storage.persist !== 'function') {
+            if (!silent) {
+                showToast('PERSISTENT STORAGE UNSUPPORTED');
+                appendConsoleLine('STORAGE PERSISTENCE API UNSUPPORTED BY THIS BROWSER.');
+            }
+            return { ok: false, persisted: false, unsupported: true };
+        }
+        try {
+            const granted = await navigator.storage.persist();
+            if (!silent) {
+                const msg = granted ? 'PERSISTENT STORAGE GRANTED' : 'STORAGE: BEST-EFFORT (OS MANAGED)';
+                showToast(msg);
+                setTerminalStatus(granted ? 'STORAGE_PERSISTED' : 'STORAGE_BEST_EFFORT');
+                appendConsoleLine('SYSTEM: ' + msg);
+            }
+            if (aodElements.diagnosticsModal && !aodElements.diagnosticsModal.hidden) {
+                renderDiagnosticsModal();
+            }
+            return { ok: true, persisted: Boolean(granted), unsupported: false };
+        } catch (err) {
+            return { ok: false, persisted: false, error: 'PERSIST_FAILED' };
+        }
     };
 
     const exportDiagnosticsJson = async function() {
@@ -1666,10 +1847,13 @@
             ['APP VERSION', diag.appVersion],
             ['RUNTIME STATUS', diag.runtimeStatus],
             ['PROTOCOL / MODE', diag.protocol + (diag.standaloneMode ? ' (STANDALONE PWA)' : '')],
-            ['LAYOUT', diag.layoutMode || 'wide'],
-            ['NETWORK', diag.online ? 'ONLINE' : 'OFFLINE'],
+            ['LAYOUT / CLOCK', (diag.layoutMode || 'wide') + ' / ' + String(diag.clockFormat || '12h').toUpperCase()],
+            ['NETWORK / PROBE', (diag.online ? 'ONLINE' : 'OFFLINE') + ' / ' + (diag.telemetryEnabled ? 'PROBE ON' : 'PROBE OFF')],
+            ['HTTP RTT / CONNECTION', (diag.rttStats && diag.rttStats.avgMs !== null ? (diag.rttStats.lastMs + 'ms avg ' + diag.rttStats.avgMs + 'ms') : 'NO SAMPLES') + (diag.connectionInfo ? (' (' + diag.connectionInfo.effectiveType + ')') : '')],
+            ['LAST RTT CHECK', diag.lastLatencyMeasuredAt],
             ['INDEXEDDB', diag.indexedDbAvailable ? (diag.dbName + ' v' + diag.dbVersion + ' (' + diag.idbStores.length + ' stores)') : 'UNAVAILABLE'],
             ['LOCALSTORAGE', diag.localStorageAvailable ? ('READY (SCHEMA v' + diag.schemaVersion + ')') : 'UNAVAILABLE'],
+            ['PERSISTENT STORAGE', diag.storagePersisted],
             ['SERVICE WORKER', diag.serviceWorkerStatus],
             ['CACHE STORAGE', diag.cacheStatus],
             ['WAKE LOCK', !diag.wakeLockSupported ? 'UNSUPPORTED' : (diag.wakeLockActive ? 'ACTIVE' : (diag.wakeLockEnabled ? 'ENABLED (PAUSED)' : 'OFF'))],
@@ -1700,14 +1884,19 @@
 
     const openDiagnosticsModal = function() {
         if (aodElements.diagnosticsModal) {
+            captureModalFocus();
             aodElements.diagnosticsModal.hidden = false;
             renderDiagnosticsModal();
+            if (aodElements.closeDiagnosticsBtn && typeof aodElements.closeDiagnosticsBtn.focus === 'function') {
+                aodElements.closeDiagnosticsBtn.focus();
+            }
         }
     };
 
     const closeDiagnosticsModal = function() {
-        if (aodElements.diagnosticsModal) {
+        if (aodElements.diagnosticsModal && !aodElements.diagnosticsModal.hidden) {
             aodElements.diagnosticsModal.hidden = true;
+            restoreModalFocus();
         }
     };
 
@@ -1747,14 +1936,18 @@
     const toggleTerminalDrawer = function(forceOpen) {
         if (!aodElements.cmdDrawer) return;
         const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : aodElements.cmdDrawer.hidden;
-        aodElements.cmdDrawer.hidden = !shouldOpen;
         if (shouldOpen) {
+            if (aodElements.cmdDrawer.hidden) captureModalFocus();
+            aodElements.cmdDrawer.hidden = false;
             renderConsoleHistory();
             if (aodElements.consoleInput) {
                 window.setTimeout(function() {
                     if (aodElements.consoleInput) aodElements.consoleInput.focus();
                 }, 60);
             }
+        } else if (!aodElements.cmdDrawer.hidden) {
+            aodElements.cmdDrawer.hidden = true;
+            restoreModalFocus();
         }
     };
 
@@ -1880,8 +2073,13 @@
                 break;
             case 'clock':
             case 'time': {
-                const nowParts = Core.formatClockParts(new Date());
-                appendConsoleLine('LOCAL CLOCK: ' + nowParts.dayName + ' ' + nowParts.fullDate + ' ' + nowParts.hm + ':' + nowParts.seconds + ' ' + nowParts.period);
+                const subClock = (arg || '').trim().toLowerCase();
+                if (subClock === '12h' || subClock === '24h') {
+                    applyClockFormatPreference(subClock, false);
+                } else {
+                    const nowParts = Core.formatClockParts(new Date(), runtimeState.clockFormat === '24h');
+                    appendConsoleLine('LOCAL CLOCK: ' + nowParts.dayName + ' ' + nowParts.fullDate + ' ' + nowParts.hm + ':' + nowParts.seconds + ' ' + nowParts.period);
+                }
                 break;
             }
             case 'date':
@@ -1895,11 +2093,12 @@
                 const tempInfo = temperatureProvider.getDisplay();
                 appendConsoleLine(
                     'NET: ' + (navigator.onLine ? 'ONLINE' : 'OFFLINE') +
-                    ' | HTTP_RTT: ' + (rttStats.avgMs !== null ? rttStats.lastMs + 'MS (AVG ' + rttStats.avgMs + 'MS)' : 'NO_SAMPLES') +
+                    ' | HTTP_RTT: ' + (telemetryConfig.enabled === false ? 'DISABLED' : (rttStats.avgMs !== null ? rttStats.lastMs + 'MS (AVG ' + rttStats.avgMs + 'MS)' : 'NO_SAMPLES')) +
                     ' | LOSS: ' + Core.getPacketLossDisplay(ackStats) +
                     ' | TEMP: ' + tempInfo.display +
                     ' | MODE: ' + (runtimeState.nightMode ? currentGlowHex : 'ZEN') +
                     ' | FONT: ' + runtimeState.font.toUpperCase() +
+                    ' | CLOCK: ' + runtimeState.clockFormat.toUpperCase() +
                     ' | IDB: ' + (idbManager.isAvailable() ? 'READY v' + Core.IDB_VERSION : 'FALLBACK') +
                     ' | PACKETS: ' + runtimeState.packets.length
                 );
@@ -2092,13 +2291,17 @@
                 }
                 break;
             case 'storage':
-                appendConsoleLine(
-                    'STORAGE -> IDB: ' + (idbManager.isAvailable() ? Core.IDB_NAME + ' v' + Core.IDB_VERSION + ' (' + idbManager.getStoreNames().length + ' stores)' : 'UNAVAILABLE') +
-                    ' | LOCALSTORAGE: ' + (storageManager.isAvailable() ? 'READY v' + Core.SCHEMA_VERSION : 'UNAVAILABLE') +
-                    ' | PACKETS: ' + runtimeState.packets.length +
-                    ' | LOGS: ' + runtimeState.consoleHistory.length +
-                    ' | LAST BACKUP: ' + (runtimeState.lastBackupAt || 'NEVER')
-                );
+                if ((arg || '').trim().toLowerCase() === 'persist') {
+                    requestPersistentStorage(false);
+                } else {
+                    appendConsoleLine(
+                        'STORAGE -> IDB: ' + (idbManager.isAvailable() ? Core.IDB_NAME + ' v' + Core.IDB_VERSION + ' (' + idbManager.getStoreNames().length + ' stores)' : 'UNAVAILABLE') +
+                        ' | LOCALSTORAGE: ' + (storageManager.isAvailable() ? 'READY v' + Core.SCHEMA_VERSION : 'UNAVAILABLE') +
+                        ' | PACKETS: ' + runtimeState.packets.length +
+                        ' | LOGS: ' + runtimeState.consoleHistory.length +
+                        ' | LAST BACKUP: ' + (runtimeState.lastBackupAt || 'NEVER')
+                    );
+                }
                 break;
             case 'cache':
                 querySwCacheDiagnostics().then(function(diag) {
@@ -2137,6 +2340,15 @@
                 break;
             case 'ping': {
                 const target = (arg || '').trim();
+                const lower = target.toLowerCase();
+                if (lower === 'off' || lower === 'disable') {
+                    toggleTelemetryPolling(false, false);
+                    break;
+                }
+                if (lower === 'on' || lower === 'enable') {
+                    toggleTelemetryPolling(true, false);
+                    break;
+                }
                 if (target) {
                     const configRes = setTelemetryEndpoint(target);
                     if (!configRes.ok) {
@@ -2144,6 +2356,10 @@
                         break;
                     }
                     appendConsoleLine('HTTP RTT PROBE TARGET -> ' + configRes.endpoint);
+                }
+                if (telemetryConfig.enabled === false) {
+                    appendConsoleLine('NET PROBE DISABLED. TYPE "ping on" TO ENABLE.');
+                    break;
                 }
                 appendConsoleLine(navigator.onLine ? 'PROBING HTTP RTT (' + telemetryConfig.endpoint + ')...' : 'OFFLINE: REMOTE PROBE SKIPPED');
                 runSmartMatchingPulse();
@@ -2299,13 +2515,18 @@
     const openAddDeviceModal = function() {
         refreshAddDeviceModalUI();
         if (aodElements.addDeviceModal) {
+            captureModalFocus();
             aodElements.addDeviceModal.hidden = false;
+            if (aodElements.closeAddDeviceBtn && typeof aodElements.closeAddDeviceBtn.focus === 'function') {
+                aodElements.closeAddDeviceBtn.focus();
+            }
         }
     };
 
     const closeAddDeviceModal = function() {
-        if (aodElements.addDeviceModal) {
+        if (aodElements.addDeviceModal && !aodElements.addDeviceModal.hidden) {
             aodElements.addDeviceModal.hidden = true;
+            restoreModalFocus();
         }
     };
 
@@ -2376,13 +2597,21 @@
         const safeCore = coreText.replace(endScriptRe, '<' + '\\/script');
         const safeJs = jsText.replace(endScriptRe, '<' + '\\/script');
 
+        const svgDataUri = 'data:image/svg+xml;base64,' + svgBase64;
+        const pngDataUri = 'data:image/png;base64,' + pngBase64;
+
         htmlText = htmlText.replace(/<html\b([^>]*)>/i, '<html$1 data-standalone="true">');
         htmlText = htmlText.replace(/<link\s+rel="manifest"[^>]*>\s*/i, '');
-        htmlText = htmlText.replace(/<link\s+rel="icon"[^>]*>/i, function() {
-            return '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,' + svgBase64 + '">';
+        htmlText = htmlText.replace(/<link\s+rel="icon"\s+href="\/favicon\.ico"[^>]*>\s*/i, '');
+        htmlText = htmlText.replace(/<link\s+rel="icon"\s+type="image\/png"[^>]*>\s*/i, '');
+        htmlText = htmlText.replace(/<link\s+rel="icon"\s+type="image\/svg\+xml"[^>]*>/i, function() {
+            return '<link rel="icon" type="image/svg+xml" href="' + svgDataUri + '">';
         });
         htmlText = htmlText.replace(/<link\s+rel="apple-touch-icon"[^>]*>/i, function() {
-            return '<link rel="apple-touch-icon" href="data:image/png;base64,' + pngBase64 + '">';
+            return '<link rel="apple-touch-icon" href="' + pngDataUri + '">';
+        });
+        htmlText = htmlText.replace(/src="\/icon\.svg"/gi, function() {
+            return 'src="' + svgDataUri + '"';
         });
         htmlText = htmlText.replace(/<link\s+rel="stylesheet"\s+href="\/style\.css"[^>]*>/i, function() {
             return '<style>\n' + cssText + '\n</style>';
@@ -2521,6 +2750,7 @@
                 if (ev.target === aodElements.diagnosticsModal) closeDiagnosticsModal();
             });
         }
+        if (aodElements.persistStorageBtn) aodElements.persistStorageBtn.addEventListener('click', function() { requestPersistentStorage(false); });
         if (aodElements.exportDiagnosticsBtn) aodElements.exportDiagnosticsBtn.addEventListener('click', exportDiagnosticsJson);
         if (aodElements.refreshDiagnosticsBtn) aodElements.refreshDiagnosticsBtn.addEventListener('click', renderDiagnosticsModal);
         if (aodElements.closeDiagnosticsBtn) aodElements.closeDiagnosticsBtn.addEventListener('click', closeDiagnosticsModal);
@@ -2547,6 +2777,8 @@
         if (aodElements.saveWebsiteBtn) aodElements.saveWebsiteBtn.addEventListener('click', downloadStandaloneWebsite);
         if (aodElements.wakeLockToggleBtn) aodElements.wakeLockToggleBtn.addEventListener('click', toggleWakeLock);
         if (aodElements.reducedMotionBtn) aodElements.reducedMotionBtn.addEventListener('click', cycleReducedMotion);
+        if (aodElements.clockFormatBtn) aodElements.clockFormatBtn.addEventListener('click', function() { toggleClockFormat(); });
+        if (aodElements.telemetryToggleBtn) aodElements.telemetryToggleBtn.addEventListener('click', function() { toggleTelemetryPolling(); });
 
         if (aodElements.glowModal) {
             aodElements.glowModal.addEventListener('click', function(ev) {
@@ -2573,6 +2805,7 @@
                 releaseWakeLock();
             } else {
                 if (aodElements.body) aodElements.body.classList.remove('is-hidden');
+                resetClockRenderCache();
                 renderClockTick(new Date());
                 scheduleNextClockTick();
                 updateResponsiveLayout();
@@ -2581,6 +2814,15 @@
                 if (runtimeState.wakeLockEnabled) {
                     requestWakeLock();
                 }
+            }
+        });
+
+        window.addEventListener('pageshow', function(ev) {
+            if (ev && ev.persisted) {
+                resetClockRenderCache();
+                renderClockTick(new Date());
+                scheduleNextClockTick();
+                updateResponsiveLayout();
             }
         });
 
@@ -2649,6 +2891,8 @@
         setupGlowSpectrumInteractions();
 
         applyFontPreference(runtimeState.font, true);
+        applyClockFormatPreference(runtimeState.clockFormat, true);
+        applyTelemetryToggleUI();
         applyReducedMotionPreference(runtimeState.reducedMotion, true);
         updateWakeLockUI();
         if (runtimeState.wakeLockEnabled && !document.hidden) {
@@ -2713,6 +2957,9 @@
         reloadApp: reloadApp,
         sendCommandPacket: sendCommandPacket,
         toggleFontFamily: toggleFontFamily,
+        toggleClockFormat: toggleClockFormat,
+        toggleTelemetryPolling: toggleTelemetryPolling,
+        requestPersistentStorage: requestPersistentStorage,
         toggleTerminalDrawer: toggleTerminalDrawer,
         openAddDeviceModal: openAddDeviceModal,
         closeAddDeviceModal: closeAddDeviceModal,

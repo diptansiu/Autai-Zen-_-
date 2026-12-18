@@ -124,10 +124,10 @@ function createIpadRuntimeHarness(options = {}) {
         'consoleForm', 'consoleOutput', 'consoleInput', 'restoreModal',
         'restorePreviewSummary', 'restoreOptSettings', 'restoreOptPalette',
         'restoreOptPackets', 'restoreOptLogs', 'restoreReplaceCheck', 'confirmRestoreBtn',
-        'cancelRestoreBtn', 'diagnosticsModal', 'diagnosticsList', 'exportDiagnosticsBtn',
+        'cancelRestoreBtn', 'diagnosticsModal', 'diagnosticsList', 'persistStorageBtn', 'exportDiagnosticsBtn',
         'refreshDiagnosticsBtn', 'closeDiagnosticsBtn', 'addDeviceModal', 'closeAddDeviceBtn',
         'offlineCacheStatus', 'appModeBadge', 'appInstallHint', 'installAppBtn', 'saveWebsiteBtn',
-        'wakeLockBadge', 'wakeLockHint', 'wakeLockToggleBtn', 'reducedMotionBtn', 'glowModal',
+        'wakeLockBadge', 'wakeLockHint', 'wakeLockToggleBtn', 'reducedMotionBtn', 'clockFormatBtn', 'telemetryToggleBtn', 'glowModal',
         'closeGlowBtn', 'glowToggleBtn', 'spectrumStage', 'glowSpectrumCanvas',
         'spectrumCursor', 'glowSatSlider', 'glowSatReadout', 'glowPreviewSwatch',
         'glowHexReadout', 'applyGlowColorBtn', 'addGlowColorBtn', 'glowPaletteList',
@@ -157,7 +157,11 @@ function createIpadRuntimeHarness(options = {}) {
             standalone: Boolean(options.standalone),
             wakeLock: options.wakeLock,
             clipboard: { writeText: async () => true },
-            storage: { estimate: async () => ({ usage: 8192, quota: 209715200 }) }
+            storage: {
+                estimate: async () => ({ usage: 8192, quota: 209715200 }),
+                persisted: async () => Boolean(options.storagePersisted),
+                persist: async () => Boolean(options.persistGrants !== undefined ? options.persistGrants : true)
+            }
         },
         localStorage: {
             getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
@@ -399,3 +403,87 @@ test('iPad Phase 5: Scoped backups (settings, packets, palette, logs), diagnosti
 
     h.win.cleanupAodRuntime();
 });
+
+test('iPad Phase 6: 12h/24h clock format toggle, optional HTTP RTT probe control, and persistent storage opt-in', async () => {
+    let fetchCount = 0;
+    const h = createIpadRuntimeHarness({
+        online: true,
+        storagePersisted: false,
+        persistGrants: true,
+        fetch: async () => {
+            fetchCount += 1;
+            return { ok: true, status: 200 };
+        }
+    });
+
+    // Verify 12h and 24h formatting
+    const sampleDate = new Date(2026, 11, 18, 21, 5, 9);
+    const p12 = h.win.ZenCore.formatClockParts(sampleDate, false);
+    const p24 = h.win.ZenCore.formatClockParts(sampleDate, true);
+    assert.equal(p12.hm, '09:05');
+    assert.equal(p12.period, 'PM');
+    assert.equal(p24.hm, '21:05');
+    assert.equal(p24.period, '24H');
+
+    // Toggle to 24h via runtime API and command
+    assert.equal(h.win.toggleClockFormat(), '24h');
+    assert.equal(h.elementsById.get('clockFormatBtn').textContent, 'CLOCK: 24H');
+    assert.equal(h.elementsById.get('amPmLabel').textContent, '24H');
+    h.win.runTerminalCommand('clock 12h');
+    assert.equal(h.elementsById.get('clockFormatBtn').textContent, 'CLOCK: 12H');
+
+    // Disable telemetry probe -> skips fetch & displays OFF / DISABLED
+    const beforeDisableCount = fetchCount;
+    assert.equal(h.win.toggleTelemetryPolling(false), false);
+    assert.equal(h.elementsById.get('telemetryToggleBtn').textContent, 'NET PROBE: OFF');
+    assert.equal(h.elementsById.get('lat').textContent, 'OFF');
+    assert.equal(h.elementsById.get('latUnit').textContent, 'DISABLED');
+    const skippedRes = await h.win.runSmartMatchingPulse();
+    assert.equal(skippedRes.disabled, true);
+    assert.equal(fetchCount, beforeDisableCount);
+
+    h.win.runTerminalCommand('ping on');
+    assert.equal(h.elementsById.get('telemetryToggleBtn').textContent, 'NET PROBE: ON');
+
+    // Request persistent storage & check diagnostics
+    const persistRes = await h.win.requestPersistentStorage(true);
+    assert.equal(persistRes.ok, true);
+    assert.equal(persistRes.persisted, true);
+    const diag = await h.win.collectLocalDiagnostics();
+    assert.equal(diag.storagePersisted, 'BEST_EFFORT');
+    assert.equal(diag.clockFormat, '12h');
+
+    h.win.cleanupAodRuntime();
+});
+
+test('iPad Phase 7: Unified circular-wave logo assets have exact PNG dimensions, valid ICO headers, and matching manifest/HTML links', () => {
+    const readPngDimensions = (filename) => {
+        const buf = fs.readFileSync(path.join(PUBLIC_DIR, filename));
+        assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${filename} must be valid PNG`);
+        return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    };
+
+    assert.deepEqual(readPngDimensions('icon-192.png'), { width: 192, height: 192 });
+    assert.deepEqual(readPngDimensions('icon-512.png'), { width: 512, height: 512 });
+    assert.deepEqual(readPngDimensions('icon-maskable-512.png'), { width: 512, height: 512 });
+    assert.deepEqual(readPngDimensions('apple-touch-icon.png'), { width: 180, height: 180 });
+
+    const pubFav = fs.readFileSync(path.join(PUBLIC_DIR, 'favicon.ico'));
+    const rootFav = fs.readFileSync(path.join(ROOT_DIR, 'favicon.ico'));
+    assert.ok(pubFav.length > 1000 && rootFav.length > 1000);
+    assert.equal(pubFav.readUInt16LE(0), 0);
+    assert.equal(pubFav.readUInt16LE(2), 1);
+    assert.equal(rootFav.readUInt16LE(2), 1);
+
+    const svgText = fs.readFileSync(path.join(PUBLIC_DIR, 'icon.svg'), 'utf8');
+    assert.ok(svgText.includes('<circle'));
+    assert.ok(svgText.includes('<path'));
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.icons.length, 3);
+    const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
+    assert.ok(html.includes('href="/favicon.ico"'));
+    assert.ok(html.includes('href="/icon.svg"'));
+    assert.ok(html.includes('href="/apple-touch-icon.png"'));
+});
+

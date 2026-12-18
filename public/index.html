@@ -11,8 +11,10 @@
     <meta name="description" content="Offline-ready Always-On Display clock, system monitor, and Nevera command terminal.">
     <title>Autai-_- Zen</title>
     <link rel="manifest" href="/manifest.json">
+    <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="icon" type="image/svg+xml" href="/icon.svg">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/style.css">
 </head>
 <body id="aod-body" data-layout="wide">
@@ -77,7 +79,7 @@
     </div>
 
     <!-- Offline Command Console & Local Outbox Drawer -->
-    <section class="zen-drawer" id="cmdDrawer" hidden aria-label="Nevera Offline Command Terminal">
+    <section class="zen-drawer" id="cmdDrawer" hidden role="dialog" aria-modal="true" aria-label="Nevera Offline Command Terminal">
         <div class="zen-drawer-panel">
             <div class="zen-drawer-header">
                 <span class="zen-drawer-title">NEVERA_TERMINAL_V2 // LOCAL_SHELL</span>
@@ -131,7 +133,7 @@
     </section>
 
     <!-- Backup Restore Preview & Confirmation Modal -->
-    <section class="zen-modal" id="restoreModal" hidden aria-label="Restore Backup Preview">
+    <section class="zen-modal" id="restoreModal" hidden role="dialog" aria-modal="true" aria-label="Restore Backup Preview">
         <div class="zen-modal-panel">
             <div class="zen-drawer-header">
                 <span class="zen-drawer-title">LOCAL BACKUP // RESTORE PREVIEW</span>
@@ -150,11 +152,12 @@
     </section>
 
     <!-- Honest Local Diagnostics Modal -->
-    <section class="zen-modal" id="diagnosticsModal" hidden aria-label="Local System Diagnostics">
+    <section class="zen-modal" id="diagnosticsModal" hidden role="dialog" aria-modal="true" aria-label="Local System Diagnostics">
         <div class="zen-modal-panel">
             <div class="zen-drawer-header">
                 <span class="zen-drawer-title">LOCAL DIAGNOSTICS // RUNTIME STATE</span>
                 <div class="zen-drawer-controls">
+                    <button type="button" class="zen-close-btn" id="persistStorageBtn" title="Request durable local storage from browser">PERSIST</button>
                     <button type="button" class="zen-close-btn" id="exportDiagnosticsBtn" title="Download non-sensitive diagnostics JSON">EXPORT</button>
                     <button type="button" class="zen-close-btn" id="refreshDiagnosticsBtn">REFRESH</button>
                     <button type="button" class="zen-close-btn" id="closeDiagnosticsBtn">CLOSE</button>
@@ -165,10 +168,13 @@
     </section>
 
     <!-- Unified Add to Device Modal (App + Standalone Local Website + iPad Display Controls) -->
-    <section class="zen-modal" id="addDeviceModal" hidden aria-label="Add to Device">
+    <section class="zen-modal" id="addDeviceModal" hidden role="dialog" aria-modal="true" aria-label="Add to Device">
         <div class="zen-modal-panel zen-add-panel">
             <div class="zen-drawer-header">
-                <span class="zen-drawer-title">IPAD PWA // DEVICE &amp; DISPLAY</span>
+                <span class="zen-brand-title-wrap">
+                    <img src="/icon.svg" alt="" class="zen-brand-mark" width="20" height="20" aria-hidden="true">
+                    <span class="zen-drawer-title">IPAD PWA // DEVICE &amp; DISPLAY</span>
+                </span>
                 <button type="button" class="zen-close-btn" id="closeAddDeviceBtn">CLOSE</button>
             </div>
 
@@ -207,13 +213,15 @@
                 <div class="zen-toggle-pair">
                     <button type="button" class="zen-action-btn zen-action-secondary" id="wakeLockToggleBtn">WAKE LOCK: OFF</button>
                     <button type="button" class="zen-action-btn zen-action-secondary" id="reducedMotionBtn">MOTION: AUTO</button>
+                    <button type="button" class="zen-action-btn zen-action-secondary" id="clockFormatBtn">CLOCK: 12H</button>
+                    <button type="button" class="zen-action-btn zen-action-secondary" id="telemetryToggleBtn">NET PROBE: ON</button>
                 </div>
             </div>
         </div>
     </section>
 
     <!-- Interactive Glow Spectrum Color Studio -->
-    <section class="zen-modal zen-glow-backdrop" id="glowModal" hidden aria-label="Glow Spectrum Picker">
+    <section class="zen-modal zen-glow-backdrop" id="glowModal" hidden role="dialog" aria-modal="true" aria-label="Glow Spectrum Picker">
         <div class="zen-modal-panel zen-glow-panel">
             <div class="zen-drawer-header">
                 <span class="zen-drawer-title">GLOW SPECTRUM // CUSTOM AURA</span>

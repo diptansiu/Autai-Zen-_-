@@ -197,9 +197,18 @@ test('Local Phase E: Backup creation, validation preview, prototype protection, 
 
     const previewRes = ZenCore.parseAndPreviewBackup(JSON.stringify(backup), [existingPkt]);
     assert.equal(previewRes.ok, true);
+    assert.equal(previewRes.preview.integrityVerified, true);
     assert.equal(previewRes.preview.packetCount, 2);
     assert.equal(previewRes.preview.newPacketsCount, 1);
     assert.equal(previewRes.preview.duplicatePacketsCount, 1);
+
+    const tamperedBackup = Object.assign({}, backup, {
+        packets: [existingPkt]
+    });
+    const tamperedPreview = ZenCore.parseAndPreviewBackup(JSON.stringify(tamperedBackup), [existingPkt]);
+    assert.equal(tamperedPreview.ok, true);
+    assert.equal(tamperedPreview.preview.integrityVerified, false);
+    assert.ok(tamperedPreview.preview.warnings.includes('INTEGRITY_MISMATCH'));
 
     // Selective merge restoring ONLY packets, preserving existing settings/font
     const currentState = {
@@ -285,9 +294,9 @@ test('Local Phases C, G & I: Full script.js runtime executes local commands, dia
         'spectrumCursor', 'glowSatSlider', 'glowSatReadout', 'glowPreviewSwatch',
         'glowHexReadout', 'applyGlowColorBtn', 'addGlowColorBtn', 'glowPaletteList',
         'glowBtnColorDot', 'glowBtnColorReadout', 'applyGlowBtnColorBtn',
-        'resetGlowBtnColorBtn', 'backupScopeSelect', 'exportDiagnosticsBtn',
-        'wakeLockToggleBtn', 'reducedMotionBtn', 'wakeLockBadge', 'wakeLockHint',
-        'toastNotice'
+        'resetGlowBtnColorBtn', 'backupScopeSelect', 'persistStorageBtn', 'exportDiagnosticsBtn',
+        'wakeLockToggleBtn', 'reducedMotionBtn', 'clockFormatBtn', 'telemetryToggleBtn',
+        'wakeLockBadge', 'wakeLockHint', 'toastNotice'
     ];
     allIds.forEach(makeEl);
     const bodyEl = makeEl('aod-body');

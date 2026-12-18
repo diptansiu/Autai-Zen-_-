@@ -1243,3 +1243,20 @@ body.is-standalone-pwa .zen-layout {
     padding-bottom: max(20px, env(safe-area-inset-bottom));
 }
 
+.zen-brand-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.zen-brand-mark {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    object-fit: cover;
+}
+
+
